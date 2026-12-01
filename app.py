@@ -1,4 +1,6 @@
+import hmac
 import itertools
+import os
 import tempfile
 from datetime import date
 from pathlib import Path
@@ -13,6 +15,33 @@ from core import (FACES_DIR, FaceEngine, Store, annotate, download_models, model
 
 st.set_page_config(page_title="Face attendance", page_icon=":material/face:", layout="wide",
                    initial_sidebar_state="auto")
+
+def require_password():
+    """Optional password gate. Set APP_PASSWORD to enable; on Railway it is required."""
+    password = os.environ.get("APP_PASSWORD")
+    if not password:
+        if os.environ.get("RAILWAY_ENVIRONMENT"):
+            st.title(":material/lock: Face attendance")
+            st.error("Set the APP_PASSWORD variable in Railway, then redeploy. The app stays locked until then "
+                     "because it handles face data.", title="Not configured", icon=":material/lock:")
+            st.stop()
+        return
+    if st.session_state.get("authed"):
+        return
+    _, mid, _ = st.columns([1, 2, 1])
+    with mid:
+        st.title(":material/lock: Face attendance")
+        with st.form("login", border=True):
+            entered = st.text_input("Password", type="password")
+            if st.form_submit_button("Sign in", type="primary", width="stretch"):
+                if hmac.compare_digest(entered.encode(), password.encode()):
+                    st.session_state["authed"] = True
+                    st.rerun()
+                st.error("Wrong password.", icon=":material/error:")
+    st.stop()
+
+
+require_password()
 
 if not models_present():
     st.title(":material/face: Face attendance")

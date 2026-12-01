@@ -1,0 +1,5 @@
+# For the local webcam script (live.py), which needs OpenCV's GUI window support
+opencv-python
+numpy
+pandas
+streamlit

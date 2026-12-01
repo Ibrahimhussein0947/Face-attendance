@@ -1,4 +1,5 @@
 """Face detection/recognition (OpenCV YuNet + SFace), sample building (training) and SQLite storage."""
+import os
 import re
 import sqlite3
 import urllib.request
@@ -10,8 +11,11 @@ import numpy as np
 
 BASE = Path(__file__).parent
 MODEL_DIR = BASE / "models"
-FACES_DIR = BASE / "faces"
-DB_PATH = BASE / "attendance.db"
+# Personal data (database + face crops) lives in DATA_DIR. On a server, point it at a persistent volume.
+DATA_DIR = Path(os.environ.get("DATA_DIR", BASE))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+FACES_DIR = DATA_DIR / "faces"
+DB_PATH = DATA_DIR / "attendance.db"
 
 DETECTOR_FILE = MODEL_DIR / "face_detection_yunet_2023mar.onnx"
 RECOGNIZER_FILE = MODEL_DIR / "face_recognition_sface_2021dec.onnx"

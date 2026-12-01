@@ -13,10 +13,19 @@ Built with OpenCV (YuNet face detector + SFace recognizer), SQLite and Streamlit
 
 ## Setup
 ```
-pip install -r requirements.txt
+pip install -r requirements-live.txt   # use requirements.txt on servers (headless OpenCV)
 python download_models.py      # downloads the two ONNX models (~40 MB) into ./models
 streamlit run app.py
 ```
+
+## Deploy on Railway
+1. New project -> **Deploy from GitHub repo** -> pick this repo (the `Dockerfile` is detected automatically).
+2. **Variables:** `APP_PASSWORD` = a strong password (required; the app stays locked without it).
+3. **Volume:** add a volume to the service and mount it at `/data`. The database and face crops are stored there
+   (`DATA_DIR=/data`); without a volume they are lost on every redeploy.
+4. **Settings -> Networking -> Generate domain.** The domain is HTTPS, so browser camera capture works.
+
+Local data is not uploaded: people must be trained again on the deployed app.
 
 ## Command line
 ```

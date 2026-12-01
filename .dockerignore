@@ -1,0 +1,9 @@
+.git
+.claude
+__pycache__
+*.pyc
+.venv
+attendance.db
+*.db
+faces
+models
