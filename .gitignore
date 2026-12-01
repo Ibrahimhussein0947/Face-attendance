@@ -1,0 +1,13 @@
+# Personal / biometric data - never commit
+attendance.db
+*.db
+faces/
+
+# Downloaded models (run download_models.py)
+models/
+
+# Local tooling and caches
+.claude/
+__pycache__/
+*.pyc
+.venv/

@@ -1,0 +1,58 @@
+# Face attendance theme: indigo accent, light and dark modes (user can toggle in Settings)
+
+[server]
+maxUploadSize = 500
+
+[theme]
+showWidgetBorder = true
+showSidebarBorder = true
+baseRadius = "10px"
+buttonRadius = "10px"
+font = "'Inter':https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+baseFontSize = 15
+headingFontWeights = [700, 650, 600, 600, 600, 600]
+metricValueFontSize = "2rem"
+metricValueFontWeight = 700
+linkUnderline = false
+
+[theme.light]
+primaryColor = "#4F46E5"
+backgroundColor = "#F8FAFC"
+secondaryBackgroundColor = "#EEF2FF"
+textColor = "#0F172A"
+linkColor = "#4338CA"
+borderColor = "#E2E8F0"
+grayColor = "#64748B"
+greenColor = "#16A34A"
+redColor = "#DC2626"
+orangeColor = "#EA580C"
+blueColor = "#2563EB"
+violetColor = "#7C3AED"
+chartCategoricalColors = ["#4F46E5", "#06B6D4", "#16A34A", "#F59E0B", "#DC2626", "#7C3AED"]
+dataframeHeaderBackgroundColor = "#EEF2FF"
+
+[theme.dark]
+primaryColor = "#818CF8"
+backgroundColor = "#0B1020"
+secondaryBackgroundColor = "#151B33"
+textColor = "#E2E8F0"
+linkColor = "#A5B4FC"
+borderColor = "#27304F"
+grayColor = "#94A3B8"
+greenColor = "#4ADE80"
+redColor = "#F87171"
+orangeColor = "#FB923C"
+blueColor = "#60A5FA"
+violetColor = "#A78BFA"
+chartCategoricalColors = ["#818CF8", "#22D3EE", "#4ADE80", "#FBBF24", "#F87171", "#A78BFA"]
+dataframeHeaderBackgroundColor = "#151B33"
+
+[theme.light.sidebar]
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#EEF2FF"
+borderColor = "#E2E8F0"
+
+[theme.dark.sidebar]
+backgroundColor = "#0E1428"
+secondaryBackgroundColor = "#151B33"
+borderColor = "#27304F"
