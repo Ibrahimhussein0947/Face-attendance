@@ -1,0 +1,15 @@
+FROM python:3.12-slim
+
+ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+WORKDIR /app
+
+COPY requirements-api.txt .
+RUN pip install -r requirements-api.txt
+
+COPY core.py api.py download_models.py ./
+# Bake the two face models into the image
+RUN python download_models.py
+
+# Railway sets PORT. Mount a volume at /data so the database and face crops survive redeploys.
+ENV DATA_DIR=/data
+CMD ["sh", "-c", "uvicorn api:app --host 0.0.0.0 --port ${PORT:-8000}"]

@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Face attendance</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- ============ sign in ============ -->
+  <main id="login" class="center" hidden>
+    <form id="login-form" class="card login" autocomplete="off">
+      <h1><span class="logo" aria-hidden="true">&#9786;</span> Face attendance</h1>
+      <p class="muted">Enter the admin key to continue.</p>
+      <label for="key">Admin key</label>
+      <input id="key" type="password" required autocomplete="off">
+      <p id="login-error" class="error" role="alert" hidden></p>
+      <button class="btn primary wide" type="submit">Sign in</button>
+    </form>
+  </main>
+
+  <!-- ============ app ============ -->
+  <div id="app" hidden>
+    <header class="top">
+      <div>
+        <h1><span class="logo" aria-hidden="true">&#9786;</span> Face attendance</h1>
+        <p class="muted">Recognize a whole class from one photo and track attendance automatically.</p>
+      </div>
+      <button id="logout" class="btn" type="button">Sign out</button>
+    </header>
+
+    <section class="stats" aria-label="Today at a glance">
+      <div class="card stat"><span class="muted">Registered</span><strong id="s-reg">-</strong></div>
+      <div class="card stat"><span class="muted">Present today</span><strong id="s-present">-</strong></div>
+      <div class="card stat"><span class="muted">Absent today</span><strong id="s-absent">-</strong></div>
+      <div class="card stat"><span class="muted">Face samples</span><strong id="s-samples">-</strong></div>
+    </section>
+
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button role="tab" data-tab="att" aria-selected="true">Take attendance</button>
+      <button role="tab" data-tab="train" aria-selected="false">Train a person</button>
+      <button role="tab" data-tab="rec" aria-selected="false">Records</button>
+      <button role="tab" data-tab="people" aria-selected="false">People</button>
+    </nav>
+
+    <!-- attendance -->
+    <section id="tab-att" class="panel" role="tabpanel">
+      <div class="card">
+        <h2>Class attendance</h2>
+        <p class="muted">Photograph the whole class, or upload a group photo. Everyone recognized is marked present at once.
+          Use a high-resolution photo from the front, with faces at least 40&nbsp;px wide.</p>
+        <div class="seg" role="group" aria-label="Photo source">
+          <button type="button" id="src-upload" class="on">Upload photo</button>
+          <button type="button" id="src-camera">Camera</button>
+        </div>
+        <div id="upload-box">
+          <input id="att-file" type="file" accept="image/*">
+        </div>
+        <div id="camera-box" hidden>
+          <video id="cam" playsinline muted></video>
+          <div class="row">
+            <button id="cam-capture" class="btn primary" type="button">Capture and mark attendance</button>
+            <button id="cam-flip" class="btn" type="button">Switch camera</button>
+          </div>
+        </div>
+        <p id="att-busy" class="muted" hidden>Recognizing faces...</p>
+      </div>
+      <div id="att-result"></div>
+    </section>
+
+    <!-- train -->
+    <section id="tab-train" class="panel" role="tabpanel" hidden>
+      <div class="two">
+        <form id="train-form" class="card" autocomplete="off">
+          <h2>Train a person</h2>
+          <label for="t-name">Full name</label>
+          <input id="t-name" required maxlength="100" placeholder="e.g. Ibrahim Hussein">
+          <label for="t-code">ID / roll number (optional)</label>
+          <input id="t-code" maxlength="50" placeholder="e.g. ugr/54226/16">
+          <p class="hint">Using an ID that already exists replaces that person's samples.</p>
+          <label for="t-video">Video of the person</label>
+          <input id="t-video" type="file" accept="video/*">
+          <label for="t-photos">...and/or photos</label>
+          <input id="t-photos" type="file" accept="image/*" multiple>
+          <label for="t-target">Samples to build: <b id="t-target-v">500</b></label>
+          <input id="t-target" type="range" min="50" max="1000" step="50" value="500">
+          <label class="check"><input id="t-aug" type="checkbox" checked> Add lighting, blur and rotation variations to reach the target</label>
+          <button id="t-go" class="btn primary wide" type="submit">Train</button>
+          <div id="t-progress" hidden>
+            <progress id="t-bar" max="100" value="0"></progress>
+            <p id="t-msg" class="muted"></p>
+          </div>
+          <div id="t-result"></div>
+        </form>
+        <aside class="card">
+          <h2>How to get the best result</h2>
+          <ul class="tips">
+            <li><b>1-2 minute video</b>, face filling most of the frame</li>
+            <li>Slowly <b>turn the head</b> left, right, up and down</li>
+            <li>Change <b>expression</b>: smile, neutral, talk</li>
+            <li>Move between <b>light and shade</b></li>
+            <li><b>One person</b> only in the video</li>
+            <li>A video takes a few minutes to train on the server</li>
+          </ul>
+          <p class="muted">Only frames that look different from each other are kept, then variations are added until the target is reached.</p>
+        </aside>
+      </div>
+    </section>
+
+    <!-- records -->
+    <section id="tab-rec" class="panel" role="tabpanel" hidden>
+      <div class="card">
+        <div class="row end">
+          <div><label for="r-from">From</label><input id="r-from" type="date"></div>
+          <div><label for="r-to">To</label><input id="r-to" type="date"></div>
+          <button id="r-csv" class="btn" type="button">Download CSV</button>
+        </div>
+      </div>
+      <div class="two">
+        <div class="card">
+          <h3>Attendance log</h3>
+          <div class="tablewrap"><table id="r-table"><thead><tr><th>Date</th><th>Time</th><th>Name</th><th>ID</th></tr></thead><tbody></tbody></table></div>
+          <p id="r-empty" class="muted" hidden>No attendance records in this date range.</p>
+        </div>
+        <div class="card">
+          <h3>People present per day</h3>
+          <div id="r-chart" class="chart"></div>
+        </div>
+      </div>
+      <div class="card"><h3>Absent today</h3><div id="r-absent" class="badges"></div></div>
+    </section>
+
+    <!-- people -->
+    <section id="tab-people" class="panel" role="tabpanel" hidden>
+      <p id="p-empty" class="muted" hidden>Nobody is registered yet. Use the Train a person tab.</p>
+      <div id="p-grid" class="people"></div>
+    </section>
+  </div>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
