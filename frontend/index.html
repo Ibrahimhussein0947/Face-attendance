@@ -26,7 +26,7 @@
     <header class="top">
       <div>
         <h1><span class="logo" aria-hidden="true">&#9786;</span> Face attendance</h1>
-        <p class="muted">Recognize a whole class from one photo and track attendance automatically.</p>
+        <p class="muted">Lectures, labs, exams and meetings: take attendance by photo, edit it by hand, and report on any dates.</p>
       </div>
       <button id="logout" class="btn" type="button">Sign out</button>
     </header>
@@ -39,38 +39,110 @@
     </section>
 
     <nav class="tabs" role="tablist" aria-label="Sections">
-      <button role="tab" data-tab="att" aria-selected="true">Take attendance</button>
+      <button role="tab" data-tab="att" aria-selected="true">Attendance</button>
+      <button role="tab" data-tab="rep" aria-selected="false">Reports</button>
       <button role="tab" data-tab="train" aria-selected="false">Train a person</button>
-      <button role="tab" data-tab="rec" aria-selected="false">Records</button>
       <button role="tab" data-tab="people" aria-selected="false">People</button>
     </nav>
 
-    <!-- attendance -->
+    <!-- ===== attendance: session list ===== -->
     <section id="tab-att" class="panel" role="tabpanel">
-      <div class="card">
-        <h2>Class attendance</h2>
-        <p class="muted">Photograph the whole class, or upload a group photo. Everyone recognized is marked present at once.
-          Use a high-resolution photo from the front, with faces at least 40&nbsp;px wide.</p>
-        <div class="seg" role="group" aria-label="Photo source">
-          <button type="button" id="src-upload" class="on">Upload photo</button>
-          <button type="button" id="src-camera">Camera</button>
-        </div>
-        <div id="upload-box">
-          <input id="att-file" type="file" accept="image/*">
-        </div>
-        <div id="camera-box" hidden>
-          <video id="cam" playsinline muted></video>
+      <div id="att-list">
+        <div class="card">
+          <div class="between">
+            <div><h2>Attendance sessions</h2>
+              <p class="muted">A session is one lecture, lab, exam, meeting or event on a date. Pick any date, including past days.</p></div>
+            <button id="new-session" class="btn primary" type="button">+ New session</button>
+          </div>
+          <div id="att-range"></div>
           <div class="row">
-            <button id="cam-capture" class="btn primary" type="button">Capture and mark attendance</button>
-            <button id="cam-flip" class="btn" type="button">Switch camera</button>
+            <label>Type <select id="att-kind"><option value="">All types</option></select></label>
+            <label>Course <select id="att-course"><option value="">All courses</option></select></label>
           </div>
         </div>
-        <p id="att-busy" class="muted" hidden>Recognizing faces...</p>
+
+        <form id="session-form" class="card" autocomplete="off" hidden>
+          <h2 id="sf-title">New session</h2>
+          <div class="form-grid">
+            <label>Title <input id="sf-name" required maxlength="120" placeholder="e.g. Intro to AI, week 3"></label>
+            <label>Type <input id="sf-kind" list="dl-kinds" maxlength="40" value="Lecture" placeholder="Lecture, Lab, Exam, Meeting..."></label>
+            <label>Course / group <input id="sf-course" list="dl-courses" maxlength="60" placeholder="e.g. CS101"></label>
+            <label>Lecturer / host <input id="sf-lecturer" maxlength="80" placeholder="e.g. Dr. Kebede"></label>
+            <label>Date <input id="sf-day" type="date" required></label>
+            <label>Start time <input id="sf-time" type="time"></label>
+          </div>
+          <label>Reason / notes <textarea id="sf-notes" maxlength="500" rows="3" placeholder="Why is attendance taken? e.g. makeup class, exam hall check, guest talk..."></textarea></label>
+          <div class="row">
+            <button class="btn primary" type="submit">Save session</button>
+            <button id="sf-cancel" class="btn" type="button">Cancel</button>
+          </div>
+        </form>
+        <datalist id="dl-kinds"><option value="Lecture"><option value="Lab"><option value="Tutorial"><option value="Exam"><option value="Quiz"><option value="Seminar"><option value="Meeting"><option value="Event"><option value="Other"></datalist>
+        <datalist id="dl-courses"></datalist>
+
+        <p id="session-empty" class="muted" hidden>No sessions in this range. Create one with "New session".</p>
+        <div id="session-list" class="sessions"></div>
       </div>
-      <div id="att-result"></div>
+
+      <!-- ===== attendance: one session ===== -->
+      <div id="att-detail" hidden>
+        <button id="back" class="btn" type="button">&larr; All sessions</button>
+        <div id="sd-head" class="card head"></div>
+        <div class="card">
+          <h3>Take attendance by photo</h3>
+          <p class="muted">Everyone recognized is marked present. Use a clear photo from the front, with faces at least 40&nbsp;px wide.</p>
+          <div class="seg" role="group" aria-label="Photo source">
+            <button type="button" id="src-upload" class="on">Upload photo</button>
+            <button type="button" id="src-camera">Camera</button>
+          </div>
+          <div id="upload-box"><input id="att-file" type="file" accept="image/*"></div>
+          <div id="camera-box" hidden>
+            <video id="cam" playsinline muted></video>
+            <div class="row">
+              <button id="cam-capture" class="btn primary" type="button">Capture and mark attendance</button>
+              <button id="cam-flip" class="btn" type="button">Switch camera</button>
+            </div>
+          </div>
+          <p id="att-busy" class="muted" hidden>Recognizing faces...</p>
+        </div>
+        <div id="att-result"></div>
+        <div class="card">
+          <div class="between"><h3>Roster</h3><p id="roster-counts" class="badges"></p></div>
+          <p class="muted">Change a status or add a reason by hand: late, excused (with the reason), or a correction.</p>
+          <div class="tablewrap"><table id="roster"><thead><tr><th>Name</th><th>Status</th><th>Note / reason</th><th>Marked</th></tr></thead><tbody></tbody></table></div>
+          <p id="roster-empty" class="muted" hidden>Nobody is registered yet.</p>
+        </div>
+      </div>
     </section>
 
-    <!-- train -->
+    <!-- ===== reports ===== -->
+    <section id="tab-rep" class="panel" role="tabpanel" hidden>
+      <div class="card">
+        <div class="between"><h2>Reports</h2><button id="rep-csv" class="btn" type="button">Download detailed CSV</button></div>
+        <div id="rep-range"></div>
+        <div class="row">
+          <label>Type <select id="rep-kind"><option value="">All types</option></select></label>
+          <label>Course <select id="rep-course"><option value="">All courses</option></select></label>
+        </div>
+      </div>
+      <section class="stats" aria-label="Report totals">
+        <div class="card stat"><span class="muted">Sessions</span><strong id="rp-sessions">-</strong></div>
+        <div class="card stat"><span class="muted">Average attendance</span><strong id="rp-avg">-</strong></div>
+        <div class="card stat"><span class="muted">Lowest attendance</span><strong id="rp-low">-</strong></div>
+      </section>
+      <div class="card">
+        <h3>By person</h3>
+        <p class="muted">Attendance = (present + late) out of sessions, not counting excused ones. People only count sessions from the day they were registered.</p>
+        <div class="tablewrap"><table id="rp-people"><thead><tr><th>Name</th><th>Sessions</th><th>Present</th><th>Late</th><th>Excused</th><th>Absent</th><th>Attendance</th></tr></thead><tbody></tbody></table></div>
+        <p id="rp-people-empty" class="muted" hidden>No sessions in this range.</p>
+      </div>
+      <div class="card">
+        <h3>By session</h3>
+        <div class="tablewrap"><table id="rp-sessions-table"><thead><tr><th>Date</th><th>Session</th><th>Type</th><th>Course</th><th>Lecturer</th><th>Present</th><th>Late</th><th>Excused</th></tr></thead><tbody></tbody></table></div>
+      </div>
+    </section>
+
+    <!-- ===== train ===== -->
     <section id="tab-train" class="panel" role="tabpanel" hidden>
       <div class="two">
         <form id="train-form" class="card" autocomplete="off">
@@ -109,30 +181,7 @@
       </div>
     </section>
 
-    <!-- records -->
-    <section id="tab-rec" class="panel" role="tabpanel" hidden>
-      <div class="card">
-        <div class="row end">
-          <div><label for="r-from">From</label><input id="r-from" type="date"></div>
-          <div><label for="r-to">To</label><input id="r-to" type="date"></div>
-          <button id="r-csv" class="btn" type="button">Download CSV</button>
-        </div>
-      </div>
-      <div class="two">
-        <div class="card">
-          <h3>Attendance log</h3>
-          <div class="tablewrap"><table id="r-table"><thead><tr><th>Date</th><th>Time</th><th>Name</th><th>ID</th></tr></thead><tbody></tbody></table></div>
-          <p id="r-empty" class="muted" hidden>No attendance records in this date range.</p>
-        </div>
-        <div class="card">
-          <h3>People present per day</h3>
-          <div id="r-chart" class="chart"></div>
-        </div>
-      </div>
-      <div class="card"><h3>Absent today</h3><div id="r-absent" class="badges"></div></div>
-    </section>
-
-    <!-- people -->
+    <!-- ===== people ===== -->
     <section id="tab-people" class="panel" role="tabpanel" hidden>
       <p id="p-empty" class="muted" hidden>Nobody is registered yet. Use the Train a person tab.</p>
       <div id="p-grid" class="people"></div>

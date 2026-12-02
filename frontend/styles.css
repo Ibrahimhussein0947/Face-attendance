@@ -103,7 +103,7 @@ th { position: sticky; top: 0; background: var(--soft); }
 .bar { display: grid; grid-template-columns: 92px 1fr 28px; gap: 8px; align-items: center; font-size: 0.85rem; }
 .bar i { display: block; height: 14px; border-radius: 7px; background: var(--primary); }
 
-.people { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+.people { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 14px; }
 .person { display: flex; gap: 14px; align-items: center; margin: 0; }
 .person .face { width: 72px; height: 72px; flex: none; border-radius: 12px; object-fit: cover; background: var(--soft);
   display: grid; place-items: center; font-weight: 700; color: var(--primary); }
@@ -113,3 +113,41 @@ th { position: sticky; top: 0; background: var(--soft); }
 #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 10; display: grid; gap: 8px; width: min(92vw, 420px); }
 #toast div { background: var(--text); color: var(--bg); padding: 10px 14px; border-radius: 10px; box-shadow: 0 6px 24px #0006; }
 #toast div.bad { background: var(--red); color: #fff; }
+
+/* sessions, ranges, roster, reports */
+.between { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.between > p { margin: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
+.chip { border: 1px solid var(--border); background: var(--card); color: var(--text); border-radius: 999px;
+  padding: 6px 14px; font: inherit; font-weight: 600; cursor: pointer; }
+.chip[aria-pressed="true"] { background: var(--primary); color: var(--primary-text); border-color: var(--primary); }
+.row label { margin-top: 12px; min-width: min(160px, 100%); flex: 1; }
+.row.end label { margin-top: 0; }
+select, textarea, input[type=time], input[type=date] {
+  width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text); font: inherit; margin-top: 6px; }
+textarea { resize: vertical; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 0 14px; }
+.form-grid input, label input { margin-top: 6px; }
+
+.sessions { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 14px; }
+.session { margin: 0; cursor: pointer; text-align: left; font: inherit; color: inherit; display: block; width: 100%; }
+.session:hover { border-color: var(--primary); }
+.session h3 { margin: 6px 0 2px; overflow-wrap: anywhere; }
+.session .when { font-weight: 600; color: var(--primary); }
+.session .notes { color: var(--muted); font-size: 0.9rem; margin: 6px 0 0; overflow-wrap: anywhere; }
+.head h2 { overflow-wrap: anywhere; }
+.head .meta { margin: 6px 0; } .head .reason { margin: 8px 0 0; padding: 8px 12px; background: var(--soft); border-radius: 10px; overflow-wrap: anywhere; }
+.back-row { margin-bottom: 12px; }
+#att-detail > .btn { margin-bottom: 14px; }
+
+#roster select, #roster input { margin: 0; min-width: 120px; }
+#roster td { white-space: normal; vertical-align: middle; }
+#roster .nm b { display: block; } #roster .nm span { color: var(--muted); font-size: 0.85rem; }
+.s-present { color: var(--green); } .s-late { color: var(--orange); } .s-absent { color: var(--red); } .s-excused { color: var(--blue); }
+
+.rate { display: flex; align-items: center; gap: 8px; min-width: 130px; }
+.rate .track { flex: 1; height: 10px; border-radius: 5px; background: var(--gray-bg); overflow: hidden; }
+.rate i { display: block; height: 100%; background: var(--primary); }
+.rate.low i { background: var(--red); } .rate.mid i { background: var(--orange); } .rate.high i { background: var(--green); }
+#tab-rep .stats { margin-bottom: 16px; }

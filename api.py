@@ -11,6 +11,7 @@ import io
 import itertools
 import logging
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -25,6 +26,7 @@ import numpy as np
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
+from pydantic import BaseModel, Field
 
 import base64
 
@@ -54,7 +56,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Face attendance API", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET", "POST", "DELETE"],
+app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
                    allow_headers=["Authorization", "Content-Type"], max_age=600)
 
 
@@ -166,8 +168,7 @@ def delete_person(pid: int, store: Store = Depends(get_store)):
     return {"deleted": pid}
 
 
-@app.post("/api/attendance", dependencies=[Depends(require_key)])
-def attendance(file: UploadFile = File(...), store: Store = Depends(get_store)):
+def _recognize(file: UploadFile, store: Store, session_id: int | None) -> dict:
     data = read_capped(file, 30 * MB)
     bgr = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
     if bgr is None:
@@ -175,18 +176,161 @@ def attendance(file: UploadFile = File(...), store: Store = Depends(get_store)):
     if not store.people():
         raise HTTPException(409, "Nobody is registered yet. Train at least one person first.")
     with _engine_lock:
-        used, results, newly, already = process_group(engine_for("recognize"), store, bgr)
+        used, results, newly, already = process_group(engine_for("recognize"), store, bgr, session_id=session_id)
     shown = annotate(used, results)
     if shown.shape[1] > 1600:
         k = 1600 / shown.shape[1]
         shown = cv2.resize(shown, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
     ok, jpg = cv2.imencode(".jpg", shown, [cv2.IMWRITE_JPEG_QUALITY, 85])
-    count = lambda s: sum(r["status"] == s for r in results)
+    count = lambda st: sum(r["status"] == st for r in results)
+    roster = store.roster(session_id) if session_id else []
     return dict(
         faces=len(results), newly=newly, already=already, unknown=count("unknown"), small=count("small"),
-        duplicate=count("duplicate"), absent=status_of(store)["absent"],
+        duplicate=count("duplicate"),
+        absent=[r["name"] for r in roster if r["status"] not in ("present", "late")] if session_id
+        else status_of(store)["absent"],
         image="data:image/jpeg;base64," + base64.b64encode(jpg.tobytes()).decode() if ok else None,
     )
+
+
+@app.post("/api/attendance", dependencies=[Depends(require_key)])
+def attendance(file: UploadFile = File(...), store: Store = Depends(get_store)):
+    """Quick attendance without choosing a session: goes to today's 'General attendance'."""
+    return _recognize(file, store, None)
+
+
+# ---------------------------------------------------------------- sessions (lecture / lab / exam / meeting ...)
+STATUSES = ("present", "late", "absent", "excused")
+TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+class SessionIn(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    kind: str = Field(default="Lecture", min_length=1, max_length=40)
+    course: str = Field(default="", max_length=60)
+    lecturer: str = Field(default="", max_length=80)
+    day: str | None = None                  # YYYY-MM-DD, any date (past dates allowed); default today
+    start_time: str = ""                    # HH:MM
+    notes: str = Field(default="", max_length=500)   # why attendance is taken / purpose / remarks
+
+
+class SessionPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    kind: str | None = Field(default=None, min_length=1, max_length=40)
+    course: str | None = Field(default=None, max_length=60)
+    lecturer: str | None = Field(default=None, max_length=80)
+    day: str | None = None
+    start_time: str | None = None
+    notes: str | None = Field(default=None, max_length=500)
+
+
+class MarkIn(BaseModel):
+    status: str
+    note: str = Field(default="", max_length=300)
+
+
+def _clean(body: dict) -> dict:
+    out = {k: (v.strip() if isinstance(v, str) else v) for k, v in body.items()}
+    if out.get("day") is not None:
+        out["day"] = parse_day(out["day"])
+    if out.get("start_time") and not TIME_RE.match(out["start_time"]):
+        raise HTTPException(400, "Start time must look like 09:30")
+    if "title" in out and out["title"] is not None and not out["title"]:
+        raise HTTPException(400, "Title is required")
+    return out
+
+
+def _session_or_404(store: Store, sid: int) -> dict:
+    sess = store.get_session(sid)
+    if not sess:
+        raise HTTPException(404, "Session not found")
+    return sess
+
+
+@app.get("/api/filters", dependencies=[Depends(require_key)])
+def filters(store: Store = Depends(get_store)):
+    return store.filters()
+
+
+@app.get("/api/sessions", dependencies=[Depends(require_key)])
+def list_sessions(start: str | None = None, end: str | None = None, kind: str | None = None,
+                  course: str | None = None, store: Store = Depends(get_store)):
+    return store.sessions(parse_day(start), parse_day(end), kind or None, course or None)
+
+
+@app.post("/api/sessions", dependencies=[Depends(require_key)])
+def create_session(body: SessionIn, store: Store = Depends(get_store)):
+    data = _clean(body.model_dump())
+    sid = store.create_session(data["title"], data["kind"] or "Lecture", data["course"], data["lecturer"],
+                               data["day"], data["start_time"], data["notes"])
+    return store.get_session(sid)
+
+
+@app.get("/api/sessions/{sid}", dependencies=[Depends(require_key)])
+def get_session(sid: int, store: Store = Depends(get_store)):
+    sess = _session_or_404(store, sid)
+    return dict(sess, roster=store.roster(sid))
+
+
+@app.patch("/api/sessions/{sid}", dependencies=[Depends(require_key)])
+def patch_session(sid: int, body: SessionPatch, store: Store = Depends(get_store)):
+    _session_or_404(store, sid)
+    store.update_session(sid, **_clean(body.model_dump(exclude_unset=True)))
+    return store.get_session(sid)
+
+
+@app.delete("/api/sessions/{sid}", dependencies=[Depends(require_key)])
+def delete_session(sid: int, store: Store = Depends(get_store)):
+    _session_or_404(store, sid)
+    store.delete_session(sid)
+    return {"deleted": sid}
+
+
+@app.post("/api/sessions/{sid}/attendance", dependencies=[Depends(require_key)])
+def session_attendance(sid: int, file: UploadFile = File(...), store: Store = Depends(get_store)):
+    """Recognize everyone in a photo and mark them present in this session."""
+    _session_or_404(store, sid)
+    return _recognize(file, store, sid)
+
+
+@app.put("/api/sessions/{sid}/people/{pid}", dependencies=[Depends(require_key)])
+def mark_person(sid: int, pid: int, body: MarkIn, store: Store = Depends(get_store)):
+    """Lecturer marks someone manually: present, late, absent or excused, with a reason."""
+    _session_or_404(store, sid)
+    if body.status not in STATUSES:
+        raise HTTPException(400, f"Status must be one of {', '.join(STATUSES)}")
+    if not any(p[0] == pid for p in store.people()):
+        raise HTTPException(404, "Person not found")
+    store.set_status(sid, pid, body.status, body.note.strip())
+    return next(r for r in store.roster(sid) if r["id"] == pid)
+
+
+@app.delete("/api/sessions/{sid}/people/{pid}", dependencies=[Depends(require_key)])
+def unmark_person(sid: int, pid: int, store: Store = Depends(get_store)):
+    _session_or_404(store, sid)
+    store.clear_status(sid, pid)
+    return {"cleared": pid}
+
+
+@app.get("/api/report", dependencies=[Depends(require_key)])
+def report(start: str | None = None, end: str | None = None, kind: str | None = None,
+           course: str | None = None, store: Store = Depends(get_store)):
+    return store.report(parse_day(start), parse_day(end), kind or None, course or None)
+
+
+@app.get("/api/log.csv", dependencies=[Depends(require_key)])
+def log_csv(start: str | None = None, end: str | None = None, session_id: int | None = None,
+            kind: str | None = None, course: str | None = None, store: Store = Depends(get_store)):
+    cols = ["day", "start_time", "title", "kind", "course", "lecturer", "session_notes", "name", "code",
+            "status", "time", "method", "note"]
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["Date", "Start", "Session", "Type", "Course", "Lecturer", "Session notes", "Name", "ID",
+                     "Status", "Marked at", "Method", "Note"])
+    for r in store.log(parse_day(start), parse_day(end), session_id, kind or None, course or None):
+        writer.writerow([_csv_safe(r[c]) for c in cols])
+    return Response(out.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="attendance-log.csv"'})
 
 
 @app.get("/api/records", dependencies=[Depends(require_key)])
