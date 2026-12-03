@@ -40,6 +40,11 @@ python -m http.server 8080 --directory frontend
 On first visit the site asks you to set up an admin account: enter the admin key once, then choose your own
 username and password.
 
+## Extra fields for people
+Admins can add any field when training or editing a person (department, year, section, phone, ...). Ticking
+**for everyone** offers the field for every person. Values appear on the People cards and as columns in the
+detailed CSV export. Retraining someone keeps their fields. Only collect what you actually need.
+
 ## Accounts
 | Role | Can do |
 |---|---|

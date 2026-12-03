@@ -253,7 +253,7 @@ async function loadFilters() {
 }
 
 // ------------------------------------------------------------------ tabs
-const tabLoaders = { att: () => (openId ? openSession(openId) : loadSessions()), rep: loadReport, people: loadPeople, users: loadUsers };
+const tabLoaders = { att: () => (openId ? openSession(openId) : loadSessions()), rep: loadReport, people: () => Promise.all([loadFields(), loadPeople()]), users: loadUsers, train: prepareTrainForm };
 document.querySelectorAll(".tabs button").forEach(btn => btn.addEventListener("click", () => {
   const name = btn.dataset.tab;
   document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-selected", String(b === btn)));
@@ -510,6 +510,90 @@ async function loadReport() {
 }
 $("#rep-csv").addEventListener("click", () => downloadCsv("/api/log.csv" + qs(repQuery()), "attendance-log.csv"));
 
+// ------------------------------------------------------------------ extra fields
+let savedFields = [];
+async function loadFields() {
+  const f = await getJson("/api/fields");
+  savedFields = f.saved;
+  const suggestions = [...new Set([...f.saved, ...f.used, "Department", "Year", "Section", "Phone", "Email", "Gender"])];
+  $("#dl-labels").replaceChildren(...suggestions.map(x => h("option", { value: x })));
+}
+
+// A list of "field name + value" rows that can be added to and removed.
+function fieldEditor(box) {
+  function add(label = "", value = "", everyone = false) {
+    const name = h("input", { type: "text", maxlength: "40", placeholder: "Field name, e.g. Department", list: "dl-labels", value: label, "aria-label": "Field name" });
+    const val = h("input", { type: "text", maxlength: "200", placeholder: "Value", value, "aria-label": "Field value" });
+    const keep = h("input", { type: "checkbox" });
+    keep.checked = everyone;
+    const row = h("div", { class: "field-row" }, name, val, h("label", {}, keep, "for everyone"),
+      h("button", { class: "btn danger", type: "button", "aria-label": "Remove field", onclick: () => row.remove() }, "Remove"));
+    box.append(row);
+    return name;
+  }
+  return {
+    add,
+    show(details = {}) {                       // saved fields first, then this person's other fields
+      box.replaceChildren();
+      const used = new Set();
+      savedFields.forEach(label => {
+        const key = Object.keys(details).find(k => k.toLowerCase() === label.toLowerCase());
+        if (key) used.add(key);
+        add(label, key ? details[key] : "", true);
+      });
+      Object.entries(details).filter(([k]) => !used.has(k)).forEach(([k, v]) => add(k, v, false));
+    },
+    read() {
+      const details = {}, on = [], off = [], seen = new Set();
+      for (const row of box.children) {
+        const [name, val] = row.querySelectorAll("input[type=text]");
+        const label = name.value.trim().replace(/\s+/g, " "), value = val.value.trim();
+        if (!label) { if (value) throw new Error("Give a name to every field that has a value"); continue; }
+        if (seen.has(label.toLowerCase())) throw new Error(`The field "${label}" is listed twice`);
+        seen.add(label.toLowerCase());
+        if (value) details[label] = value;
+        (row.querySelector("input[type=checkbox]").checked ? on : off).push(label);
+      }
+      return { details, on, off };
+    },
+  };
+}
+// Ticked rows are added to the fields offered to everyone; unticked ones are taken off. Removing a row changes nothing.
+async function saveEveryoneFields(on, off) {
+  const has = (list, x) => list.some(y => y.toLowerCase() === x.toLowerCase());
+  const labels = savedFields.filter(x => !has(off, x)).concat(on.filter(x => !has(savedFields, x)));
+  if (JSON.stringify(labels) === JSON.stringify(savedFields)) return;
+  savedFields = (await sendJson("PUT", "/api/fields", { labels })).saved;
+}
+const trainFields = fieldEditor($("#t-fields"));
+const editFields = fieldEditor($("#pe-fields"));
+$("#t-add-field").addEventListener("click", () => trainFields.add().focus());
+$("#pe-add-field").addEventListener("click", () => editFields.add().focus());
+async function prepareTrainForm() { await loadFields(); if (!$("#t-fields").children.length) trainFields.show(); }
+
+let editingPerson = null;
+function editPerson(p) {
+  editingPerson = p.id;
+  $("#pe-name").value = p.name;
+  $("#pe-code").value = p.code || "";
+  editFields.show(p.details);
+  $("#p-edit").hidden = false;
+  $("#pe-name").focus();
+}
+$("#pe-cancel").addEventListener("click", () => { $("#p-edit").hidden = true; });
+$("#p-edit").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const { details, on, off } = editFields.read();
+    await sendJson("PATCH", "/api/people/" + editingPerson, { name: $("#pe-name").value, code: $("#pe-code").value, details });
+    await saveEveryoneFields(on, off);
+    $("#p-edit").hidden = true;
+    toast("Saved");
+    await loadPeople();
+    refreshSummary().catch(() => {});
+  } catch (ex) { onError(ex); }
+});
+
 // ------------------------------------------------------------------ training
 $("#t-target").addEventListener("input", e => { $("#t-target-v").textContent = e.target.value; });
 
@@ -519,6 +603,10 @@ $("#train-form").addEventListener("submit", (e) => {
   if (!video && !photos.length) return toast("Provide a video or at least one photo", true);
 
   const fd = new FormData();
+  let extra;
+  try { extra = trainFields.read(); } catch (ex) { return onError(ex); }
+  fd.append("details", JSON.stringify(extra.details));
+  saveEveryoneFields(extra.on, extra.off).catch(onError);
   fd.append("name", $("#t-name").value.trim());
   fd.append("code", $("#t-code").value.trim());
   fd.append("target", $("#t-target").value);
@@ -565,6 +653,7 @@ async function pollTraining(id) {
           `Scanned ${s.frames_scanned} frames/photos.` + (s.saved < Number($("#t-target").value)
             ? " Fewer than the target were possible: use a longer video with more head movement." : "")));
         $("#train-form").reset();
+        loadFields().then(() => trainFields.show()).catch(() => {});
         $("#t-target-v").textContent = "500";
         refreshSummary().catch(() => {});
         break;
@@ -592,6 +681,8 @@ async function loadPeople() {
     return h("div", { class: "card person" }, face,
       h("div", { class: "info" }, h("b", {}, p.name), h("span", { class: "muted" }, p.code || "No ID"),
         h("div", { class: "badges" }, badge(`${p.samples} samples`, "blue"), badge(p.created.slice(0, 10))),
+        h("div", { class: "details" }, Object.entries(p.details).map(([k, v]) => h("div", {}, h("span", {}, k + ": "), v))),
+        isAdmin() && h("button", { class: "btn", type: "button", onclick: () => editPerson(p) }, "Edit"), " ",
         isAdmin() && h("button", { class: "btn danger", type: "button", onclick: async () => {
           if (!confirm(`Delete ${p.name}, their face samples and all their attendance records?`)) return;
           try { await api("/api/people/" + p.id, { method: "DELETE" }); toast(`${p.name} deleted`); await loadPeople(); refreshSummary(); }

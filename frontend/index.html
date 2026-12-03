@@ -186,6 +186,9 @@
           <label for="t-code">ID / roll number (optional)</label>
           <input id="t-code" maxlength="50" placeholder="e.g. ugr/54226/16">
           <p class="hint">Using an ID that already exists replaces that person's samples.</p>
+          <div id="t-fields" class="fields"></div>
+          <button id="t-add-field" class="btn" type="button">+ Add field</button>
+          <p class="hint field-hint">Add anything you need, such as department, year, section or phone. Tick "for everyone" to show a field for every person.</p>
           <label for="t-video">Video of the person</label>
           <input id="t-video" type="file" accept="video/*">
           <label for="t-photos">...and/or photos</label>
@@ -217,6 +220,17 @@
 
     <!-- ===== people ===== -->
     <section id="tab-people" class="panel" role="tabpanel" hidden>
+      <form id="p-edit" class="card" autocomplete="off" hidden>
+        <h2>Edit person</h2>
+        <div class="form-grid">
+          <label>Full name <input id="pe-name" type="text" required maxlength="100"></label>
+          <label>ID / roll number <input id="pe-code" type="text" maxlength="50"></label>
+        </div>
+        <div id="pe-fields" class="fields"></div>
+        <button id="pe-add-field" class="btn" type="button">+ Add field</button>
+        <div class="row"><button class="btn primary" type="submit">Save changes</button><button id="pe-cancel" class="btn" type="button">Cancel</button></div>
+      </form>
+      <datalist id="dl-labels"></datalist>
       <p id="p-empty" class="muted" hidden>Nobody is registered yet. Use the Train a person tab.</p>
       <div id="p-grid" class="people"></div>
     </section>

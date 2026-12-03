@@ -10,6 +10,7 @@ import csv
 import hmac
 import io
 import itertools
+import json
 import logging
 import os
 import re
@@ -32,6 +33,7 @@ from pydantic import BaseModel, Field
 import base64
 
 from auth import AuthStore, check_password, check_username
+from profiles import Profiles, clean_details
 from core import (FACES_DIR, FaceEngine, Store, annotate, download_models, models_present, process_group, slug,
                   train_person, video_frames)
 
@@ -128,6 +130,15 @@ def failed(keys: list[str]) -> None:
         for key in keys:
             _fails.setdefault(key, []).append(time.time())
     time.sleep(0.5)
+
+
+def get_profiles():
+    Store().con.close()          # makes sure the core tables exist
+    profiles = Profiles()
+    try:
+        yield profiles
+    finally:
+        profiles.close()
 
 
 def get_store():
@@ -313,8 +324,49 @@ def summary(store: Store = Depends(get_store)):
 
 
 @app.get("/api/people", dependencies=[Depends(current_user)])
-def people(store: Store = Depends(get_store)):
-    return [dict(id=p[0], name=p[1], code=p[2], created=p[3], samples=p[4]) for p in store.people()]
+def people(store: Store = Depends(get_store), profiles: Profiles = Depends(get_profiles)):
+    details = profiles.all_details()
+    return [dict(id=p[0], name=p[1], code=p[2], created=p[3], samples=p[4], details=details.get(p[0], {}))
+            for p in store.people()]
+
+
+class PersonEdit(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    code: str = Field(default="", max_length=50)
+    details: dict = Field(default_factory=dict)
+
+
+class FieldList(BaseModel):
+    labels: list[str] = Field(max_length=50)
+
+
+@app.patch("/api/people/{pid}", dependencies=[Depends(require_admin)])
+def edit_person(pid: int, body: PersonEdit, profiles: Profiles = Depends(get_profiles)):
+    """Change name, ID and extra fields without retraining."""
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(400, "Name is required")
+    try:
+        profiles.update_person(pid, name, body.code.strip(), clean_details(body.details))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"updated": pid}
+
+
+@app.get("/api/fields", dependencies=[Depends(current_user)])
+def get_fields(profiles: Profiles = Depends(get_profiles)):
+    return {"saved": profiles.saved_fields(), "used": profiles.used_fields()}
+
+
+@app.put("/api/fields", dependencies=[Depends(require_admin)])
+def put_fields(body: FieldList, profiles: Profiles = Depends(get_profiles)):
+    """The fields that are offered for every person."""
+    try:
+        return {"saved": profiles.set_saved_fields(body.labels)}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 def _folder(row) -> Path:
@@ -494,15 +546,20 @@ def report(start: str | None = None, end: str | None = None, kind: str | None = 
 
 @app.get("/api/log.csv", dependencies=[Depends(current_user)])
 def log_csv(start: str | None = None, end: str | None = None, session_id: int | None = None,
-            kind: str | None = None, course: str | None = None, store: Store = Depends(get_store)):
+            kind: str | None = None, course: str | None = None, store: Store = Depends(get_store),
+            profiles: Profiles = Depends(get_profiles)):
     cols = ["day", "start_time", "title", "kind", "course", "lecturer", "session_notes", "name", "code",
             "status", "time", "method", "note"]
     out = io.StringIO()
     writer = csv.writer(out)
+    details = profiles.all_details()
+    by_person = {(p[1], p[2]): details.get(p[0], {}) for p in store.people()}
+    extra = profiles.used_fields()
     writer.writerow(["Date", "Start", "Session", "Type", "Course", "Lecturer", "Session notes", "Name", "ID",
-                     "Status", "Marked at", "Method", "Note"])
+                     "Status", "Marked at", "Method", "Note"] + [_csv_safe(x) for x in extra])
     for r in store.log(parse_day(start), parse_day(end), session_id, kind or None, course or None):
-        writer.writerow([_csv_safe(r[c]) for c in cols])
+        own = by_person.get((r["name"], r["code"]), {})
+        writer.writerow([_csv_safe(r[c]) for c in cols] + [_csv_safe(own.get(x)) for x in extra])
     return Response(out.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="attendance-log.csv"'})
 
@@ -535,7 +592,7 @@ _jobs_lock = threading.Lock()
 
 
 def _run_job(jid: str, name: str, code: str, target: int, augment: bool,
-             video: Path | None, photos: list[Path], tmpdir: Path) -> None:
+             video: Path | None, photos: list[Path], tmpdir: Path, details: dict) -> None:
     job = JOBS[jid]
     store = Store()
     try:
@@ -543,10 +600,25 @@ def _run_job(jid: str, name: str, code: str, target: int, augment: bool,
         if video:
             sources.append(video_frames(str(video)))
         sources.append(img for img in (cv2.imread(str(p)) for p in photos) if img is not None)
+        profiles = Profiles()
+        try:                                       # retraining replaces the person: remember their fields
+            old_id = profiles.find(name, code or None)
+            old_details = profiles.details(old_id) if old_id else {}
+        finally:
+            profiles.close()
         stats = train_person(engine_for("train"), store, name, code or None, itertools.chain(*sources),
                              target=target, augment=augment,
                              progress=lambda frac, msg: job.update(progress=round(min(1.0, frac), 3), message=msg))
         stats.pop("folder", None)
+        profiles = Profiles()
+        try:
+            new_names = {k.lower() for k in details}
+            merged = {k: v for k, v in old_details.items() if k.lower() not in new_names} | details
+            pid = profiles.find(name, code or None)
+            if pid and merged:
+                profiles.set_details(pid, merged)
+        finally:
+            profiles.close()
         job.update(status="done", progress=1.0, message="Done", stats=stats)
     except ValueError as e:                       # user-facing problems (no face, bad video, ...)
         job.update(status="error", error=str(e))
@@ -560,12 +632,19 @@ def _run_job(jid: str, name: str, code: str, target: int, augment: bool,
 
 @app.post("/api/train", dependencies=[Depends(require_admin)])
 def train(name: str = Form(...), code: str = Form(""), target: int = Form(500), augment: bool = Form(True),
-          video: UploadFile | None = File(None), photos: list[UploadFile] = File(default=[])):
+          video: UploadFile | None = File(None), photos: list[UploadFile] = File(default=[]),
+          details: str = Form("{}", max_length=8000)):
     name, code = name.strip(), code.strip()
     if not 1 <= len(name) <= 100 or len(code) > 50:
         raise HTTPException(400, "Name must be 1-100 characters and ID at most 50")
     if not 50 <= target <= 1000:
         raise HTTPException(400, "Samples must be between 50 and 1000")
+    try:
+        extra = clean_details(json.loads(details or "{}"))
+    except json.JSONDecodeError:
+        raise HTTPException(400, "Details are not valid")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     photos = [p for p in photos if p.filename]
     has_video = bool(video and video.filename)
     if not has_video and not photos:
@@ -606,7 +685,7 @@ def train(name: str = Form(...), code: str = Form(""), target: int = Form(500), 
         with _jobs_lock:
             JOBS.pop(jid, None)
         raise
-    threading.Thread(target=_run_job, args=(jid, name, code, target, augment, video_path, photo_paths, tmpdir),
+    threading.Thread(target=_run_job, args=(jid, name, code, target, augment, video_path, photo_paths, tmpdir, extra),
                      daemon=True).start()
     return {"job_id": jid}
 
