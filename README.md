@@ -49,6 +49,10 @@ The app screen opens without a connection, but signing in, attendance and report
 site's own files are cached on the device, never attendance or face data. After changing the list of site files,
 bump `CACHE` in `frontend/sw.js`.
 
+## Training with the camera
+In **Train a person**, press **Open camera** to record a guided video (5 to 60 seconds, on-screen instructions) or
+take photos, then press **Train**. Camera access needs HTTPS (the deployed site) or localhost.
+
 ## Extra fields for people
 Admins can add any field when training or editing a person (department, year, section, phone, ...). Ticking
 **for everyone** offers the field for every person. Values appear on the People cards and as columns in the

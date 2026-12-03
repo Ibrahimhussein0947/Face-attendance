@@ -198,6 +198,22 @@
           <input id="t-video" type="file" accept="video/*">
           <label for="t-photos">...and/or photos</label>
           <input id="t-photos" type="file" accept="image/*" multiple>
+          <label>...or use the camera now</label>
+          <button id="tc-open" class="btn" type="button">&#128247; Open camera</button>
+          <div id="tc-panel" hidden>
+            <div class="stage">
+              <video id="tc-video" playsinline muted></video>
+              <div id="tc-hint" class="stage-hint" aria-live="polite" hidden></div>
+            </div>
+            <div class="row">
+              <button id="tc-record" class="btn primary" type="button">Record video</button>
+              <button id="tc-shot" class="btn" type="button">Take photo</button>
+              <button id="tc-flip" class="btn" type="button">Switch camera</button>
+              <button id="tc-close" class="btn" type="button">Close camera</button>
+            </div>
+            <p class="hint">Record 20 to 60 seconds and follow the instructions on the picture. One person only.</p>
+          </div>
+          <div id="tc-items" class="captures"></div>
           <label for="t-target">Samples to build: <b id="t-target-v">500</b></label>
           <input id="t-target" type="range" min="50" max="1000" step="50" value="500">
           <label class="check"><input id="t-aug" type="checkbox" checked> Add lighting, blur and rotation variations to reach the target</label>

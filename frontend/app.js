@@ -121,6 +121,7 @@ function clearSession() {
   TOKEN = ""; me = null;
   sessionStorage.removeItem("token");
   stopCamera();
+  trainCam.close();
   showLogin();
 }
 async function signOut() {
@@ -259,6 +260,7 @@ document.querySelectorAll(".tabs button").forEach(btn => btn.addEventListener("c
   document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-selected", String(b === btn)));
   document.querySelectorAll(".panel").forEach(p => { p.hidden = p.id !== "tab-" + name; });
   if (name !== "att") stopCamera();
+  if (name !== "train") trainCam.close();
   if (tabLoaders[name]) tabLoaders[name]().catch(onError);
 }));
 
@@ -594,13 +596,128 @@ $("#p-edit").addEventListener("submit", async (e) => {
   } catch (ex) { onError(ex); }
 });
 
+// ------------------------------------------------------------------ camera capture for training
+const trainCam = (() => {
+  const video = $("#tc-video"), hint = $("#tc-hint"), recordButton = $("#tc-record");
+  const MAX_SECONDS = 60, MIN_SECONDS = 5, MAX_PHOTOS = 40;
+  const PROMPTS = ["Look straight at the camera", "Slowly turn your head left", "Slowly turn your head right",
+                   "Look up a little", "Look down a little", "Smile", "Talk or count to five",
+                   "Come a bit closer", "Move a bit further away", "Tilt your head side to side"];
+  let stream = null, facing = "user", recorder = null, timer = null, recorded = null;
+  const photos = [];                                   // {file, url}
+
+  function render() {
+    const items = photos.map((p, i) => h("div", { class: "capture" }, h("img", { src: p.url, alt: `Captured photo ${i + 1}` }),
+      h("button", { class: "btn danger", type: "button", onclick: () => { URL.revokeObjectURL(p.url); photos.splice(i, 1); render(); } }, "Remove")));
+    if (recorded) items.unshift(h("div", { class: "capture video" },
+      `Video recorded: ${recorded.seconds}s (${(recorded.file.size / 1048576).toFixed(1)} MB)`,
+      h("button", { class: "btn danger", type: "button", onclick: () => { recorded = null; render(); } }, "Remove")));
+    $("#tc-items").replaceChildren(...items);
+  }
+
+  async function start() {
+    stopStream();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return toast("This browser cannot use the camera", true);
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+    } catch (e) {
+      return toast("Camera unavailable: " + e.message + ". Allow camera access in your browser.", true);
+    }
+    $("#tc-panel").hidden = false;
+    $("#tc-open").hidden = true;
+    video.classList.toggle("mirror", facing === "user");   // mirrored preview only; recordings are not mirrored
+    video.srcObject = stream;
+    await video.play().catch(() => {});
+  }
+
+  function stopStream() {
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = null;
+    video.srcObject = null;
+  }
+  function close() {
+    stopRecording();
+    stopStream();
+    $("#tc-panel").hidden = true;
+    $("#tc-open").hidden = false;
+  }
+
+  function startRecording() {
+    if (!stream) return;
+    if (!window.MediaRecorder) return toast("This browser cannot record video. Take photos instead.", true);
+    const type = ["video/webm;codecs=vp8", "video/webm;codecs=vp9", "video/webm", "video/mp4"].find(t => MediaRecorder.isTypeSupported(t));
+    const chunks = [];
+    let seconds = 0;
+    recorder = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), videoBitsPerSecond: 4000000 });
+    recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+    recorder.onstop = () => {
+      clearInterval(timer);
+      hint.hidden = true;
+      recordButton.textContent = "Record video";
+      const mime = recorder.mimeType || type || "video/webm";
+      recorder = null;
+      if (seconds < MIN_SECONDS) return toast(`Too short. Record at least ${MIN_SECONDS} seconds.`, true);
+      const ext = mime.includes("mp4") ? "mp4" : "webm";
+      recorded = { file: new File(chunks, "camera." + ext, { type: mime.split(";")[0] }), seconds };
+      render();
+      toast("Video ready. Enter the name and press Train.");
+    };
+    const show = () => {
+      hint.textContent = `${PROMPTS[Math.floor(seconds / 5) % PROMPTS.length]}  (${seconds}s / ${MAX_SECONDS}s)`;
+    };
+    recorder.start(1000);
+    recordButton.textContent = "Stop recording";
+    hint.hidden = false;
+    show();
+    timer = setInterval(() => { seconds++; show(); if (seconds >= MAX_SECONDS) stopRecording(); }, 1000);
+  }
+  function stopRecording() { if (recorder && recorder.state !== "inactive") recorder.stop(); }
+
+  function takePhoto() {
+    if (!video.videoWidth) return toast("Camera is not ready yet", true);
+    if (photos.length >= MAX_PHOTOS) return toast(`At most ${MAX_PHOTOS} photos`, true);
+    const c = document.createElement("canvas");
+    c.width = video.videoWidth; c.height = video.videoHeight;
+    c.getContext("2d").drawImage(video, 0, 0);
+    c.toBlob(b => {
+      if (!b) return;
+      photos.push({ file: new File([b], `camera-${photos.length + 1}.jpg`, { type: "image/jpeg" }), url: URL.createObjectURL(b) });
+      render();
+    }, "image/jpeg", 0.92);
+  }
+
+  $("#tc-open").addEventListener("click", start);
+  $("#tc-close").addEventListener("click", close);
+  $("#tc-flip").addEventListener("click", () => {
+    if (recorder) return toast("Stop recording before switching camera", true);
+    facing = facing === "user" ? "environment" : "user";
+    start();
+  });
+  recordButton.addEventListener("click", () => (recorder ? stopRecording() : startRecording()));
+  $("#tc-shot").addEventListener("click", takePhoto);
+
+  return {
+    close,
+    recording: () => !!recorder,
+    video: () => (recorded ? recorded.file : null),
+    photos: () => photos.map(p => p.file),
+    clear() { recorded = null; photos.splice(0).forEach(p => URL.revokeObjectURL(p.url)); render(); },
+  };
+})();
+
 // ------------------------------------------------------------------ training
 $("#t-target").addEventListener("input", e => { $("#t-target-v").textContent = e.target.value; });
 
 $("#train-form").addEventListener("submit", (e) => {
   e.preventDefault();
-  const video = $("#t-video").files[0], photos = [...$("#t-photos").files];
-  if (!video && !photos.length) return toast("Provide a video or at least one photo", true);
+  if (trainCam.recording()) return toast("Stop the recording first", true);
+  const chosen = $("#t-video").files[0], recorded = trainCam.video();
+  if (chosen && recorded) return toast("Use either the chosen video or the recorded one: remove one of them", true);
+  const video = chosen || recorded, photos = [...$("#t-photos").files, ...trainCam.photos()];
+  if (!video && !photos.length) return toast("Record or choose a video, or add at least one photo", true);
+  if (photos.length > 40) return toast("At most 40 photos", true);
+  trainCam.close();
 
   const fd = new FormData();
   let extra;
@@ -653,6 +770,7 @@ async function pollTraining(id) {
           `Scanned ${s.frames_scanned} frames/photos.` + (s.saved < Number($("#t-target").value)
             ? " Fewer than the target were possible: use a longer video with more head movement." : "")));
         $("#train-form").reset();
+        trainCam.clear();
         loadFields().then(() => trainFields.show()).catch(() => {});
         $("#t-target-v").textContent = "500";
         refreshSummary().catch(() => {});

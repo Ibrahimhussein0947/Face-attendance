@@ -379,15 +379,17 @@ def video_frames(path: str, max_candidates: int = 2500):
     cap = cv2.VideoCapture(path)
     if not cap.isOpened():
         raise ValueError(f"Cannot open video: {path}")
-    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
-    step = max(1, total // max_candidates)
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    if not 0 < total < 10_000_000:       # browser recordings often have no usable frame count
+        total = 0
+    step = max(1, total // max_candidates) if total else 2
     i = 0
     while True:
         ok, frame = cap.read()
         if not ok:
             break
         if i % step == 0:
-            yield frame, min(1.0, i / total)
+            yield frame, min(1.0, i / total) if total else min(0.95, i / 1800)
         i += 1
     cap.release()
 
