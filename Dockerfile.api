@@ -6,7 +6,7 @@ WORKDIR /app
 COPY requirements-api.txt .
 RUN pip install -r requirements-api.txt
 
-COPY core.py api.py download_models.py ./
+COPY core.py auth.py api.py download_models.py ./
 # Bake the two face models into the image
 RUN python download_models.py
 

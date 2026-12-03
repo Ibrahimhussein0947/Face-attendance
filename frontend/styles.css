@@ -151,3 +151,10 @@ textarea { resize: vertical; }
 .rate i { display: block; height: 100%; background: var(--primary); }
 .rate.low i { background: var(--red); } .rate.mid i { background: var(--orange); } .rate.high i { background: var(--green); }
 #tab-rep .stats { margin-bottom: 16px; }
+
+/* accounts */
+.login .card { margin-bottom: 0; }
+.link { background: none; border: 0; color: var(--primary); font: inherit; cursor: pointer; padding: 10px 0 0; width: 100%; text-decoration: underline; }
+.who { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+#u-table .btn { padding: 4px 10px; font-size: 0.85rem; margin-right: 6px; }
+#u-table td input { padding: 4px 8px; margin: 0 6px 0 0; width: 160px; }

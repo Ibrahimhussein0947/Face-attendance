@@ -1,7 +1,8 @@
 """REST API for the face attendance system (runs on Railway; the static frontend on Netlify calls it).
 
 Environment variables:
-  ADMIN_KEY          required. Every /api request must send  Authorization: Bearer <ADMIN_KEY>
+  ADMIN_KEY          setup/recovery secret: only used to create (or reset) an admin account on the site.
+                     Everyone then signs in with a username and password.
   FRONTEND_ORIGINS   comma-separated allowed browser origins (CORS), e.g. https://my-site.netlify.app
   DATA_DIR           where the database and face crops live (mount a persistent volume, e.g. /data)
 """
@@ -30,6 +31,7 @@ from pydantic import BaseModel, Field
 
 import base64
 
+from auth import AuthStore, check_password, check_username
 from core import (FACES_DIR, FaceEngine, Store, annotate, download_models, models_present, process_group, slug,
                   train_person, video_frames)
 
@@ -51,7 +53,7 @@ async def lifespan(_: FastAPI):
     if not models_present():
         download_models()
     if not ADMIN_KEY:
-        log.warning("ADMIN_KEY is not set: every /api request will be refused until it is.")
+        log.warning("ADMIN_KEY is not set: admin accounts cannot be created or recovered until it is.")
     yield
 
 
@@ -72,14 +74,60 @@ async def limit_body(request: Request, call_next):
     return await call_next(request)
 
 
-def require_key(request: Request) -> None:
-    if not ADMIN_KEY:
-        raise HTTPException(503, "Server is not configured: set ADMIN_KEY")
-    auth = request.headers.get("authorization", "")
-    token = auth[7:] if auth.lower().startswith("bearer ") else ""
-    if not hmac.compare_digest(token.encode(), ADMIN_KEY.encode()):
-        time.sleep(0.5)  # slow down key guessing
-        raise HTTPException(401, "Invalid key")
+def get_auth():
+    auth = AuthStore()
+    try:
+        yield auth
+    finally:
+        auth.close()
+
+
+def bearer(request: Request) -> str:
+    header = request.headers.get("authorization", "")
+    return header[7:] if header.lower().startswith("bearer ") else ""
+
+
+def current_user(request: Request, auth: AuthStore = Depends(get_auth)) -> dict:
+    token = bearer(request)
+    user = auth.user_for(token) if token else None
+    if not user:
+        raise HTTPException(401, "Please sign in")
+    return user
+
+
+def require_admin(user: dict = Depends(current_user)) -> dict:
+    if user["role"] != "admin":
+        raise HTTPException(403, "Only an admin can do this")
+    return user
+
+
+# Slow down password guessing: after too many failures, refuse for a few minutes.
+_fails: dict[str, list[float]] = {}
+_fails_lock = threading.Lock()
+FAIL_WINDOW, MAX_PER_USER, MAX_PER_IP = 300, 5, 30
+
+
+def _client_ip(request: Request) -> str:
+    return request.headers.get("fly-client-ip") or (request.client.host if request.client else "?")
+
+
+def throttle(request: Request, username: str) -> list[str]:
+    ip = _client_ip(request)
+    keys = [f"{ip}|{username.strip().lower()[:32]}", ip]
+    now = time.time()
+    with _fails_lock:
+        for key, limit in zip(keys, (MAX_PER_USER, MAX_PER_IP)):
+            _fails[key] = [t for t in _fails.get(key, []) if now - t < FAIL_WINDOW]
+            if len(_fails[key]) >= limit:
+                raise HTTPException(429, "Too many failed attempts. Wait a few minutes and try again.")
+    return keys
+
+
+def failed(keys: list[str]) -> None:
+    with _fails_lock:
+        for key in keys:
+            _fails.setdefault(key, []).append(time.time())
+    time.sleep(0.5)
 
 
 def get_store():
@@ -132,13 +180,139 @@ def health():
     return {"ok": True, "models": models_present(), "configured": bool(ADMIN_KEY)}
 
 
+# ---------------------------------------------------------------- accounts
+class Credentials(BaseModel):
+    username: str = Field(max_length=64)
+    password: str = Field(max_length=200)
+
+
+class SetupIn(Credentials):
+    key: str = Field(max_length=200)
+
+
+class NewUser(Credentials):
+    role: str = "lecturer"
+
+
+class PasswordChange(BaseModel):
+    current: str = Field(max_length=200)
+    new: str = Field(max_length=200)
+
+
+class PasswordReset(BaseModel):
+    password: str = Field(max_length=200)
+
+
+def _signed_in(auth: AuthStore, user: dict) -> dict:
+    return {"token": auth.issue_token(user["id"]), "user": user}
+
+
+@app.get("/api/auth/status")
+def auth_status(auth: AuthStore = Depends(get_auth)):
+    return {"needs_setup": auth.count() == 0}
+
+
+@app.post("/api/auth/login")
+def login(body: Credentials, request: Request, auth: AuthStore = Depends(get_auth)):
+    keys = throttle(request, body.username)
+    user = auth.login(body.username, body.password)
+    if not user:
+        failed(keys)
+        raise HTTPException(401, "Wrong username or password")
+    return _signed_in(auth, user)
+
+
+@app.post("/api/auth/setup")
+def setup(body: SetupIn, request: Request, auth: AuthStore = Depends(get_auth)):
+    """Create the first admin account, or reset an admin password, by proving knowledge of ADMIN_KEY."""
+    if not ADMIN_KEY:
+        raise HTTPException(503, "Server is not configured: set ADMIN_KEY")
+    keys = throttle(request, "setup")
+    if not hmac.compare_digest(body.key.strip().encode(), ADMIN_KEY.encode()):
+        failed(keys)
+        raise HTTPException(401, "Wrong setup key")
+    try:
+        existing = auth.by_name(check_username(body.username))
+        check_password(body.password)
+        if existing:
+            auth.set_password(existing["id"], body.password, role="admin")
+            user = auth.get(existing["id"])
+        else:
+            user = auth.create(body.username, body.password, "admin")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return _signed_in(auth, user)
+
+
+@app.get("/api/auth/me")
+def me(user: dict = Depends(current_user)):
+    return user
+
+
+@app.post("/api/auth/logout", dependencies=[Depends(current_user)])
+def logout(request: Request, auth: AuthStore = Depends(get_auth)):
+    auth.logout(bearer(request))
+    return {"ok": True}
+
+
+@app.post("/api/auth/password")
+def change_password(body: PasswordChange, request: Request, user: dict = Depends(current_user),
+                    auth: AuthStore = Depends(get_auth)):
+    keys = throttle(request, user["username"])
+    if not auth.password_ok(user["id"], body.current):
+        failed(keys)
+        raise HTTPException(400, "Current password is wrong")
+    try:
+        auth.set_password(user["id"], body.new)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return _signed_in(auth, user)          # old sign-ins ended; give this browser a fresh one
+
+
+@app.get("/api/users", dependencies=[Depends(require_admin)])
+def list_users(auth: AuthStore = Depends(get_auth)):
+    return auth.users()
+
+
+@app.post("/api/users", dependencies=[Depends(require_admin)])
+def add_user(body: NewUser, auth: AuthStore = Depends(get_auth)):
+    try:
+        return auth.create(body.username, body.password, body.role)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.put("/api/users/{uid}/password", dependencies=[Depends(require_admin)])
+def reset_password(uid: int, body: PasswordReset, auth: AuthStore = Depends(get_auth)):
+    if not auth.get(uid):
+        raise HTTPException(404, "User not found")
+    try:
+        auth.set_password(uid, body.password)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@app.delete("/api/users/{uid}")
+def remove_user(uid: int, admin: dict = Depends(require_admin), auth: AuthStore = Depends(get_auth)):
+    target = auth.get(uid)
+    if not target:
+        raise HTTPException(404, "User not found")
+    if uid == admin["id"]:
+        raise HTTPException(400, "You cannot delete your own account")
+    if target["role"] == "admin" and auth.admin_count() <= 1:
+        raise HTTPException(400, "At least one admin is required")
+    auth.delete(uid)
+    return {"deleted": uid}
+
+
 # ---------------------------------------------------------------- authenticated
-@app.get("/api/summary", dependencies=[Depends(require_key)])
+@app.get("/api/summary", dependencies=[Depends(current_user)])
 def summary(store: Store = Depends(get_store)):
     return status_of(store)
 
 
-@app.get("/api/people", dependencies=[Depends(require_key)])
+@app.get("/api/people", dependencies=[Depends(current_user)])
 def people(store: Store = Depends(get_store)):
     return [dict(id=p[0], name=p[1], code=p[2], created=p[3], samples=p[4]) for p in store.people()]
 
@@ -147,7 +321,7 @@ def _folder(row) -> Path:
     return FACES_DIR / slug(row[2] or row[1])
 
 
-@app.get("/api/people/{pid}/photo", dependencies=[Depends(require_key)])
+@app.get("/api/people/{pid}/photo", dependencies=[Depends(current_user)])
 def person_photo(pid: int, store: Store = Depends(get_store)):
     row = next((p for p in store.people() if p[0] == pid), None)
     first = next(iter(sorted(_folder(row).glob("*.jpg"))), None) if row else None
@@ -156,7 +330,7 @@ def person_photo(pid: int, store: Store = Depends(get_store)):
     return FileResponse(first, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=300"})
 
 
-@app.delete("/api/people/{pid}", dependencies=[Depends(require_key)])
+@app.delete("/api/people/{pid}", dependencies=[Depends(require_admin)])
 def delete_person(pid: int, store: Store = Depends(get_store)):
     row = next((p for p in store.people() if p[0] == pid), None)
     if not row:
@@ -193,7 +367,7 @@ def _recognize(file: UploadFile, store: Store, session_id: int | None) -> dict:
     )
 
 
-@app.post("/api/attendance", dependencies=[Depends(require_key)])
+@app.post("/api/attendance", dependencies=[Depends(current_user)])
 def attendance(file: UploadFile = File(...), store: Store = Depends(get_store)):
     """Quick attendance without choosing a session: goes to today's 'General attendance'."""
     return _recognize(file, store, None)
@@ -247,18 +421,18 @@ def _session_or_404(store: Store, sid: int) -> dict:
     return sess
 
 
-@app.get("/api/filters", dependencies=[Depends(require_key)])
+@app.get("/api/filters", dependencies=[Depends(current_user)])
 def filters(store: Store = Depends(get_store)):
     return store.filters()
 
 
-@app.get("/api/sessions", dependencies=[Depends(require_key)])
+@app.get("/api/sessions", dependencies=[Depends(current_user)])
 def list_sessions(start: str | None = None, end: str | None = None, kind: str | None = None,
                   course: str | None = None, store: Store = Depends(get_store)):
     return store.sessions(parse_day(start), parse_day(end), kind or None, course or None)
 
 
-@app.post("/api/sessions", dependencies=[Depends(require_key)])
+@app.post("/api/sessions", dependencies=[Depends(current_user)])
 def create_session(body: SessionIn, store: Store = Depends(get_store)):
     data = _clean(body.model_dump())
     sid = store.create_session(data["title"], data["kind"] or "Lecture", data["course"], data["lecturer"],
@@ -266,34 +440,34 @@ def create_session(body: SessionIn, store: Store = Depends(get_store)):
     return store.get_session(sid)
 
 
-@app.get("/api/sessions/{sid}", dependencies=[Depends(require_key)])
+@app.get("/api/sessions/{sid}", dependencies=[Depends(current_user)])
 def get_session(sid: int, store: Store = Depends(get_store)):
     sess = _session_or_404(store, sid)
     return dict(sess, roster=store.roster(sid))
 
 
-@app.patch("/api/sessions/{sid}", dependencies=[Depends(require_key)])
+@app.patch("/api/sessions/{sid}", dependencies=[Depends(current_user)])
 def patch_session(sid: int, body: SessionPatch, store: Store = Depends(get_store)):
     _session_or_404(store, sid)
     store.update_session(sid, **_clean(body.model_dump(exclude_unset=True)))
     return store.get_session(sid)
 
 
-@app.delete("/api/sessions/{sid}", dependencies=[Depends(require_key)])
+@app.delete("/api/sessions/{sid}", dependencies=[Depends(current_user)])
 def delete_session(sid: int, store: Store = Depends(get_store)):
     _session_or_404(store, sid)
     store.delete_session(sid)
     return {"deleted": sid}
 
 
-@app.post("/api/sessions/{sid}/attendance", dependencies=[Depends(require_key)])
+@app.post("/api/sessions/{sid}/attendance", dependencies=[Depends(current_user)])
 def session_attendance(sid: int, file: UploadFile = File(...), store: Store = Depends(get_store)):
     """Recognize everyone in a photo and mark them present in this session."""
     _session_or_404(store, sid)
     return _recognize(file, store, sid)
 
 
-@app.put("/api/sessions/{sid}/people/{pid}", dependencies=[Depends(require_key)])
+@app.put("/api/sessions/{sid}/people/{pid}", dependencies=[Depends(current_user)])
 def mark_person(sid: int, pid: int, body: MarkIn, store: Store = Depends(get_store)):
     """Lecturer marks someone manually: present, late, absent or excused, with a reason."""
     _session_or_404(store, sid)
@@ -305,20 +479,20 @@ def mark_person(sid: int, pid: int, body: MarkIn, store: Store = Depends(get_sto
     return next(r for r in store.roster(sid) if r["id"] == pid)
 
 
-@app.delete("/api/sessions/{sid}/people/{pid}", dependencies=[Depends(require_key)])
+@app.delete("/api/sessions/{sid}/people/{pid}", dependencies=[Depends(current_user)])
 def unmark_person(sid: int, pid: int, store: Store = Depends(get_store)):
     _session_or_404(store, sid)
     store.clear_status(sid, pid)
     return {"cleared": pid}
 
 
-@app.get("/api/report", dependencies=[Depends(require_key)])
+@app.get("/api/report", dependencies=[Depends(current_user)])
 def report(start: str | None = None, end: str | None = None, kind: str | None = None,
            course: str | None = None, store: Store = Depends(get_store)):
     return store.report(parse_day(start), parse_day(end), kind or None, course or None)
 
 
-@app.get("/api/log.csv", dependencies=[Depends(require_key)])
+@app.get("/api/log.csv", dependencies=[Depends(current_user)])
 def log_csv(start: str | None = None, end: str | None = None, session_id: int | None = None,
             kind: str | None = None, course: str | None = None, store: Store = Depends(get_store)):
     cols = ["day", "start_time", "title", "kind", "course", "lecturer", "session_notes", "name", "code",
@@ -333,7 +507,7 @@ def log_csv(start: str | None = None, end: str | None = None, session_id: int | 
                     headers={"Content-Disposition": 'attachment; filename="attendance-log.csv"'})
 
 
-@app.get("/api/records", dependencies=[Depends(require_key)])
+@app.get("/api/records", dependencies=[Depends(current_user)])
 def records(start: str | None = None, end: str | None = None, store: Store = Depends(get_store)):
     rows = store.records(parse_day(start), parse_day(end))
     return [dict(date=r[0], time=r[1], name=r[2], code=r[3]) for r in rows]
@@ -344,7 +518,7 @@ def _csv_safe(value) -> str:
     return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text  # block spreadsheet formulas
 
 
-@app.get("/api/records.csv", dependencies=[Depends(require_key)])
+@app.get("/api/records.csv", dependencies=[Depends(current_user)])
 def records_csv(start: str | None = None, end: str | None = None, store: Store = Depends(get_store)):
     out = io.StringIO()
     writer = csv.writer(out)
@@ -384,7 +558,7 @@ def _run_job(jid: str, name: str, code: str, target: int, augment: bool,
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
-@app.post("/api/train", dependencies=[Depends(require_key)])
+@app.post("/api/train", dependencies=[Depends(require_admin)])
 def train(name: str = Form(...), code: str = Form(""), target: int = Form(500), augment: bool = Form(True),
           video: UploadFile | None = File(None), photos: list[UploadFile] = File(default=[])):
     name, code = name.strip(), code.strip()
@@ -437,7 +611,7 @@ def train(name: str = Form(...), code: str = Form(""), target: int = Form(500), 
     return {"job_id": jid}
 
 
-@app.get("/api/train/{jid}", dependencies=[Depends(require_key)])
+@app.get("/api/train/{jid}", dependencies=[Depends(require_admin)])
 def train_status(jid: str):
     job = JOBS.get(jid)
     if not job:

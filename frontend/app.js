@@ -1,6 +1,8 @@
 "use strict";
 const API = ((window.APP_CONFIG || {}).API_URL || "").replace(/\/$/, "");
-let KEY = sessionStorage.getItem("adminKey") || "";
+let TOKEN = sessionStorage.getItem("token") || "";
+let me = null;                         // signed-in user: {id, username, role}
+const isAdmin = () => !!me && me.role === "admin";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -32,8 +34,8 @@ const onError = (e) => toast(e.message === "Failed to fetch" ? "Cannot reach the
 
 // ------------------------------------------------------------------ api
 async function api(path, opts = {}) {
-  const res = await fetch(API + path, { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + KEY } });
-  if (res.status === 401) { signOut(); throw new Error("Invalid key"); }
+  const res = await fetch(API + path, { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + TOKEN } });
+  if (res.status === 401 && TOKEN) { clearSession(); throw new Error("Your sign-in has expired. Please sign in again."); }
   if (!res.ok) {
     let msg = res.statusText;
     try {
@@ -105,32 +107,127 @@ function rangePicker(root, onChange, initial) {
 }
 
 // ------------------------------------------------------------------ sign in / out
-function showLogin() { $("#app").hidden = true; $("#login").hidden = false; $("#key").focus(); }
-function signOut() { KEY = ""; sessionStorage.removeItem("adminKey"); stopCamera(); showLogin(); }
+function showLogin() {
+  $("#app").hidden = true;
+  $("#login").hidden = false;
+  showForm_("login");
+}
+function showForm_(which) {
+  $("#login-form").hidden = which !== "login";
+  $("#setup-form").hidden = which !== "setup";
+  $(which === "login" ? "#li-user" : "#su-key").focus();
+}
+function clearSession() {
+  TOKEN = ""; me = null;
+  sessionStorage.removeItem("token");
+  stopCamera();
+  showLogin();
+}
+async function signOut() {
+  try { await api("/api/auth/logout", { method: "POST" }); } catch { /* already signed out */ }
+  clearSession();
+  location.reload();                    // drop everything that was on screen
+}
+
+// Requests made before signing in (no token, and a 401 means wrong credentials).
+async function publicPost(path, body) {
+  const res = await fetch(API + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `Request failed (${res.status})`);
+  return data;
+}
 
 async function enter() {
-  await refreshSummary();            // throws on a wrong key
+  me = await getJson("/api/auth/me");
+  $("#who").textContent = `${me.username} (${me.role})`;
+  document.querySelectorAll(".admin-only").forEach(el => { el.hidden = !isAdmin(); });
   $("#login").hidden = true;
   $("#app").hidden = false;
-  await Promise.all([loadFilters(), loadSessions()]).catch(onError);
+  await Promise.all([refreshSummary(), loadFilters(), loadSessions()]).catch(onError);
+}
+
+async function startSession(data) {
+  TOKEN = data.token;
+  sessionStorage.setItem("token", TOKEN);
+  await enter();
+}
+
+function formError(sel, ex) {
+  const el = $(sel);
+  el.textContent = ex.message === "Failed to fetch" ? "Cannot reach the server." : ex.message;
+  el.hidden = false;
 }
 
 $("#login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const err = $("#login-error");
-  err.hidden = true;
-  KEY = $("#key").value;
+  $("#login-error").hidden = true;
   try {
-    await enter();
-    sessionStorage.setItem("adminKey", KEY);
-    $("#key").value = "";
-  } catch (ex) {
-    KEY = "";
-    err.textContent = ex.message === "Failed to fetch" ? "Cannot reach the server." : ex.message;
-    err.hidden = false;
-  }
+    const data = await publicPost("/api/auth/login", { username: $("#li-user").value, password: $("#li-pass").value });
+    $("#login-form").reset();
+    await startSession(data);
+  } catch (ex) { formError("#login-error", ex); }
 });
+
+$("#setup-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("#setup-error").hidden = true;
+  if ($("#su-pass").value !== $("#su-pass2").value) return formError("#setup-error", new Error("The two passwords do not match."));
+  try {
+    const data = await publicPost("/api/auth/setup", { key: $("#su-key").value, username: $("#su-user").value, password: $("#su-pass").value });
+    $("#setup-form").reset();
+    await startSession(data);
+  } catch (ex) { formError("#setup-error", ex); }
+});
+$("#show-setup").addEventListener("click", () => showForm_("setup"));
+$("#show-login").addEventListener("click", () => showForm_("login"));
 $("#logout").addEventListener("click", signOut);
+
+$("#pw-open").addEventListener("click", () => { $("#pw-form").hidden = false; $("#pw-current").focus(); });
+$("#pw-cancel").addEventListener("click", () => { $("#pw-form").reset(); $("#pw-form").hidden = true; });
+$("#pw-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const data = await sendJson("POST", "/api/auth/password", { current: $("#pw-current").value, new: $("#pw-new").value });
+    TOKEN = data.token;
+    sessionStorage.setItem("token", TOKEN);
+    $("#pw-form").reset(); $("#pw-form").hidden = true;
+    toast("Password changed");
+  } catch (ex) { onError(ex); }
+});
+
+// ------------------------------------------------------------------ users (admin)
+async function loadUsers() {
+  const users = await getJson("/api/users");
+  $("#u-table tbody").replaceChildren(...users.map(u => {
+    const actions = h("td", {});
+    const reset = h("button", { class: "btn", type: "button", onclick: () => {
+      const field = h("input", { type: "password", minlength: "8", maxlength: "128", placeholder: "New password", autocomplete: "new-password", "aria-label": `New password for ${u.username}` });
+      const save = h("button", { class: "btn primary", type: "button", onclick: async () => {
+        try { await sendJson("PUT", `/api/users/${u.id}/password`, { password: field.value }); toast(`Password reset for ${u.username}`); loadUsers(); }
+        catch (ex) { onError(ex); }
+      } }, "Save");
+      actions.replaceChildren(field, save);
+      field.focus();
+    } }, "Reset password");
+    const remove = h("button", { class: "btn danger", type: "button", onclick: async () => {
+      if (!confirm(`Delete the account "${u.username}"?`)) return;
+      try { await api("/api/users/" + u.id, { method: "DELETE" }); toast("Account deleted"); loadUsers(); }
+      catch (ex) { onError(ex); }
+    } }, "Delete");
+    if (u.id === me.id) actions.append(h("span", { class: "muted" }, "This is you"));
+    else actions.append(reset, remove);
+    return h("tr", {}, h("td", {}, u.username), h("td", {}, u.role), h("td", {}, u.created.slice(0, 10)), actions);
+  }));
+}
+$("#user-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await sendJson("POST", "/api/users", { username: $("#u-name").value, password: $("#u-pass").value, role: $("#u-role").value });
+    $("#user-form").reset();
+    toast("User added");
+    await loadUsers();
+  } catch (ex) { onError(ex); }
+});
 
 // ------------------------------------------------------------------ summary + filters
 async function refreshSummary() {
@@ -156,7 +253,7 @@ async function loadFilters() {
 }
 
 // ------------------------------------------------------------------ tabs
-const tabLoaders = { att: () => (openId ? openSession(openId) : loadSessions()), rep: loadReport, people: loadPeople };
+const tabLoaders = { att: () => (openId ? openSession(openId) : loadSessions()), rep: loadReport, people: loadPeople, users: loadUsers };
 document.querySelectorAll(".tabs button").forEach(btn => btn.addEventListener("click", () => {
   const name = btn.dataset.tab;
   document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-selected", String(b === btn)));
@@ -438,7 +535,7 @@ $("#train-form").addEventListener("submit", (e) => {
 
   const xhr = new XMLHttpRequest();    // XHR (not fetch) so the upload shows progress
   xhr.open("POST", API + "/api/train");
-  xhr.setRequestHeader("Authorization", "Bearer " + KEY);
+  xhr.setRequestHeader("Authorization", "Bearer " + TOKEN);
   xhr.upload.onprogress = (ev) => {
     if (ev.lengthComputable) { bar.value = (ev.loaded / ev.total) * 100; msg.textContent = `Uploading... ${Math.round(bar.value)}%`; }
   };
@@ -447,7 +544,7 @@ $("#train-form").addEventListener("submit", (e) => {
   xhr.onload = () => {
     let body = {};
     try { body = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
-    if (xhr.status === 401) { fail("Invalid key"); return signOut(); }
+    if (xhr.status === 401) { fail("Your sign-in has expired."); return clearSession(); }
     if (xhr.status !== 200) return fail(typeof body.detail === "string" ? body.detail : `Upload failed (${xhr.status})`);
     pollTraining(body.job_id);
   };
@@ -495,7 +592,7 @@ async function loadPeople() {
     return h("div", { class: "card person" }, face,
       h("div", { class: "info" }, h("b", {}, p.name), h("span", { class: "muted" }, p.code || "No ID"),
         h("div", { class: "badges" }, badge(`${p.samples} samples`, "blue"), badge(p.created.slice(0, 10))),
-        h("button", { class: "btn danger", type: "button", onclick: async () => {
+        isAdmin() && h("button", { class: "btn danger", type: "button", onclick: async () => {
           if (!confirm(`Delete ${p.name}, their face samples and all their attendance records?`)) return;
           try { await api("/api/people/" + p.id, { method: "DELETE" }); toast(`${p.name} deleted`); await loadPeople(); refreshSummary(); }
           catch (e) { onError(e); }
@@ -504,5 +601,8 @@ async function loadPeople() {
 }
 
 // ------------------------------------------------------------------ start
-if (KEY) enter().catch(() => { KEY = ""; sessionStorage.removeItem("adminKey"); showLogin(); });
-else showLogin();
+if (TOKEN) enter().catch(() => clearSession());
+else {
+  showLogin();
+  fetch(API + "/api/auth/status").then(r => r.json()).then(s => { if (s.needs_setup) showForm_("setup"); }).catch(() => {});
+}

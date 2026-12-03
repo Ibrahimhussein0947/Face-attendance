@@ -37,7 +37,18 @@ In a second terminal, serve the site and open http://localhost:8080:
 ```
 python -m http.server 8080 --directory frontend
 ```
-Sign in with the same admin key.
+On first visit the site asks you to set up an admin account: enter the admin key once, then choose your own
+username and password.
+
+## Accounts
+| Role | Can do |
+|---|---|
+| Admin | Everything, including training faces, deleting people and managing user accounts |
+| Lecturer | Create and edit sessions, take and correct attendance, see reports and people |
+
+Admins add lecturers in the **Users** tab. Sign-ins last 12 hours, and repeated wrong passwords are blocked for a
+few minutes. If the admin password is lost, use **First time, or forgot the admin password?** on the sign-in page
+with the admin key and the same username.
 
 ## Run the Streamlit app or the live webcam
 ```
@@ -57,7 +68,7 @@ python enroll_video.py video.mp4 "Full Name" --code "ID" --target 500
 
 | Variable | Meaning |
 |---|---|
-| `ADMIN_KEY` | Required. Every `/api` request sends `Authorization: Bearer <ADMIN_KEY>`. |
+| `ADMIN_KEY` | Setup and recovery secret, only used to create or reset an admin account. Keep it private. |
 | `FRONTEND_ORIGINS` | Comma-separated site addresses allowed to call the API from a browser. Defaults to localhost. |
 | `DATA_DIR` | Folder for the database and face crops. On a server this must be a persistent volume. |
 

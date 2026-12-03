@@ -11,14 +11,34 @@
 <body>
   <!-- ============ sign in ============ -->
   <main id="login" class="center" hidden>
-    <form id="login-form" class="card login" autocomplete="off">
-      <h1><span class="logo" aria-hidden="true">&#9786;</span> Face attendance</h1>
-      <p class="muted">Enter the admin key to continue.</p>
-      <label for="key">Admin key</label>
-      <input id="key" type="password" required autocomplete="off">
-      <p id="login-error" class="error" role="alert" hidden></p>
-      <button class="btn primary wide" type="submit">Sign in</button>
-    </form>
+    <div class="login">
+      <form id="login-form" class="card">
+        <h1><span class="logo" aria-hidden="true">&#9786;</span> Face attendance</h1>
+        <p class="muted">Sign in with your username and password.</p>
+        <label for="li-user">Username</label>
+        <input id="li-user" type="text" required maxlength="32" autocomplete="username" autocapitalize="none">
+        <label for="li-pass">Password</label>
+        <input id="li-pass" type="password" required maxlength="128" autocomplete="current-password">
+        <p id="login-error" class="error" role="alert" hidden></p>
+        <button class="btn primary wide" type="submit">Sign in</button>
+        <button id="show-setup" class="link" type="button">First time, or forgot the admin password?</button>
+      </form>
+      <form id="setup-form" class="card" hidden>
+        <h2>Set up an admin account</h2>
+        <p class="muted">You need the setup key (the long key stored on the server). If the username already exists, its password is reset.</p>
+        <label for="su-key">Setup key</label>
+        <input id="su-key" type="password" required maxlength="200" autocomplete="off">
+        <label for="su-user">New admin username</label>
+        <input id="su-user" type="text" required minlength="3" maxlength="32" autocomplete="username" autocapitalize="none">
+        <label for="su-pass">Password (at least 8 characters)</label>
+        <input id="su-pass" type="password" required minlength="8" maxlength="128" autocomplete="new-password">
+        <label for="su-pass2">Repeat password</label>
+        <input id="su-pass2" type="password" required minlength="8" maxlength="128" autocomplete="new-password">
+        <p id="setup-error" class="error" role="alert" hidden></p>
+        <button class="btn primary wide" type="submit">Create account and sign in</button>
+        <button id="show-login" class="link" type="button">Back to sign in</button>
+      </form>
+    </div>
   </main>
 
   <!-- ============ app ============ -->
@@ -28,8 +48,21 @@
         <h1><span class="logo" aria-hidden="true">&#9786;</span> Face attendance</h1>
         <p class="muted">Lectures, labs, exams and meetings: take attendance by photo, edit it by hand, and report on any dates.</p>
       </div>
-      <button id="logout" class="btn" type="button">Sign out</button>
+      <div class="who">
+        <span id="who" class="badge blue"></span>
+        <button id="pw-open" class="btn" type="button">Change password</button>
+        <button id="logout" class="btn" type="button">Sign out</button>
+      </div>
     </header>
+
+    <form id="pw-form" class="card" hidden>
+      <h3>Change your password</h3>
+      <div class="form-grid">
+        <label>Current password <input id="pw-current" type="password" required maxlength="128" autocomplete="current-password"></label>
+        <label>New password (8+ characters) <input id="pw-new" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></label>
+      </div>
+      <div class="row"><button class="btn primary" type="submit">Save password</button><button id="pw-cancel" class="btn" type="button">Cancel</button></div>
+    </form>
 
     <section class="stats" aria-label="Today at a glance">
       <div class="card stat"><span class="muted">Registered</span><strong id="s-reg">-</strong></div>
@@ -41,8 +74,9 @@
     <nav class="tabs" role="tablist" aria-label="Sections">
       <button role="tab" data-tab="att" aria-selected="true">Attendance</button>
       <button role="tab" data-tab="rep" aria-selected="false">Reports</button>
-      <button role="tab" data-tab="train" aria-selected="false">Train a person</button>
+      <button role="tab" data-tab="train" class="admin-only" aria-selected="false">Train a person</button>
       <button role="tab" data-tab="people" aria-selected="false">People</button>
+      <button role="tab" data-tab="users" class="admin-only" aria-selected="false">Users</button>
     </nav>
 
     <!-- ===== attendance: session list ===== -->
@@ -185,6 +219,24 @@
     <section id="tab-people" class="panel" role="tabpanel" hidden>
       <p id="p-empty" class="muted" hidden>Nobody is registered yet. Use the Train a person tab.</p>
       <div id="p-grid" class="people"></div>
+    </section>
+
+    <!-- ===== users (admin) ===== -->
+    <section id="tab-users" class="panel" role="tabpanel" hidden>
+      <form id="user-form" class="card" autocomplete="off">
+        <h2>Add a user</h2>
+        <p class="muted">Lecturers can create sessions, take attendance and see reports. Admins can also train faces, delete people and manage users.</p>
+        <div class="form-grid">
+          <label>Username <input id="u-name" type="text" required minlength="3" maxlength="32" autocomplete="off" autocapitalize="none"></label>
+          <label>Password (8+ characters) <input id="u-pass" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></label>
+          <label>Role <select id="u-role"><option value="lecturer">Lecturer</option><option value="admin">Admin</option></select></label>
+        </div>
+        <div class="row"><button class="btn primary" type="submit">Add user</button></div>
+      </form>
+      <div class="card">
+        <h3>Accounts</h3>
+        <div class="tablewrap"><table id="u-table"><thead><tr><th>Username</th><th>Role</th><th>Added</th><th>Actions</th></tr></thead><tbody></tbody></table></div>
+      </div>
     </section>
   </div>
 
