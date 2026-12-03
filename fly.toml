@@ -1,0 +1,31 @@
+# Fly.io config for the face attendance API (api.py). Deploy with: fly deploy --ha=false
+app = "face-attendance-k7q2m"
+primary_region = "fra"
+
+[build]
+  dockerfile = "Dockerfile.api"
+
+[env]
+  DATA_DIR = "/data"          # the volume below; holds the database and face crops
+
+[[mounts]]
+  source = "data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = "off"   # training runs in a background thread, so the machine must stay up
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/health"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "40s"
+
+[[vm]]
+  size = "shared-cpu-2x"
+  memory = "1gb"

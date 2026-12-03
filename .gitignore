@@ -11,3 +11,6 @@ models/
 __pycache__/
 *.pyc
 .venv/
+
+# Netlify CLI local state
+.netlify/
