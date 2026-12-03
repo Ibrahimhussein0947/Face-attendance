@@ -1,41 +1,115 @@
 # Face-attendance
 
 Face recognition attendance system. Photograph a whole class once and everyone recognized is marked present.
-Built with OpenCV (YuNet face detector + SFace recognizer), SQLite and Streamlit.
+Built with OpenCV (YuNet face detector + SFace recognizer) and SQLite.
+
+There are two ways to use it:
+
+| | Web app (deployed) | Local app |
+|---|---|---|
+| Interface | Static site in `frontend/` | Streamlit, `app.py` |
+| Backend | REST API, `api.py` | runs inside Streamlit |
+| Attendance sessions, manual status, reports | yes | no (daily attendance only) |
+| Hosting | Netlify (site) + Fly.io (API) | your computer |
 
 ## Features
-- **Class attendance:** upload a group photo or use the camera; all registered faces are marked present at once.
-- **Train from video or photos:** builds up to 500+ varied face samples per person (real distinct frames, plus
+- **Sessions:** a lecture, lab, exam, meeting or any other event on any date (past dates too), with course,
+  lecturer, start time and a reason or notes.
+- **Class attendance by photo or camera:** every registered face in the picture is marked present at once.
+- **Manual roster:** present, late, absent or excused, with a note.
+- **Reports:** today, yesterday, this week, last week, this month, last month or custom dates; filter by type and
+  course; attendance rate per person; CSV export.
+- **Training from video or photos:** builds up to 500+ face samples per person (distinct real frames, plus
   lighting/blur/rotation variations when needed).
-- **Records:** attendance log, per-day chart, absent list, CSV export.
-- **Live webcam mode:** `python live.py`.
-- Responsive light/dark UI.
+- Responsive light/dark interface.
 
-## Setup
+## Run the web app locally
 ```
-pip install -r requirements-live.txt   # use requirements.txt on servers (headless OpenCV)
-python download_models.py      # downloads the two ONNX models (~40 MB) into ./models
+pip install -r requirements-api.txt
+python download_models.py                 # two ONNX models (~40 MB) into ./models
+```
+Start the API (PowerShell). Choose your own admin key:
+```
+$env:ADMIN_KEY = "choose-a-long-random-key"
+python -m uvicorn api:app --port 8000
+```
+In a second terminal, serve the site and open http://localhost:8080:
+```
+python -m http.server 8080 --directory frontend
+```
+Sign in with the same admin key.
+
+## Run the Streamlit app or the live webcam
+```
+pip install -r requirements-live.txt
+python download_models.py
 streamlit run app.py
+python live.py                            # real-time webcam attendance, press Q to quit
 ```
+Set `APP_PASSWORD` to put a password on the Streamlit app.
 
-## Deploy on Railway
-1. New project -> **Deploy from GitHub repo** -> pick this repo (the `Dockerfile` is detected automatically).
-2. **Variables:** `APP_PASSWORD` = a strong password (required; the app stays locked without it).
-3. **Volume:** add a volume to the service and mount it at `/data`. The database and face crops are stored there
-   (`DATA_DIR=/data`); without a volume they are lost on every redeploy.
-4. **Settings -> Networking -> Generate domain.** The domain is HTTPS, so browser camera capture works.
-
-Local data is not uploaded: people must be trained again on the deployed app.
-
-## Command line
+## Train from the command line
 ```
 python enroll_video.py video.mp4 "Full Name" --code "ID" --target 500
-python live.py                 # real-time webcam attendance, press Q to quit
 ```
+
+## API settings
+
+| Variable | Meaning |
+|---|---|
+| `ADMIN_KEY` | Required. Every `/api` request sends `Authorization: Bearer <ADMIN_KEY>`. |
+| `FRONTEND_ORIGINS` | Comma-separated site addresses allowed to call the API from a browser. Defaults to localhost. |
+| `DATA_DIR` | Folder for the database and face crops. On a server this must be a persistent volume. |
+
+`GET /health` needs no key.
+
+## Deploy the API on Fly.io
+You need a Fly.io account and [flyctl](https://fly.io/docs/flyctl/install/). Fly is a paid service.
+
+1. In `fly.toml`, change `app` to your own unique name.
+2. Create the app, its data volume and the admin key:
+```
+fly auth login
+fly apps create YOUR-APP
+fly volumes create data --size 3 --region fra --app YOUR-APP
+fly secrets set ADMIN_KEY="choose-a-long-random-key" --app YOUR-APP
+```
+3. Deploy. Keep it to one machine: the volume and the training progress belong to a single machine.
+```
+fly deploy --ha=false
+```
+4. Check `https://YOUR-APP.fly.dev/health`.
+
+`Dockerfile.api` is the API image. `railway.json` builds the same image if you prefer Railway (set the same
+variables and mount a volume at `/data`). The other `Dockerfile` builds the Streamlit app.
+
+## Deploy the site on Netlify
+1. Put your API address in `frontend/config.js`, and the same address in the `connect-src` list in
+   `frontend/_headers`.
+2. Upload the folder:
+```
+netlify login
+netlify deploy --prod --dir=frontend --no-build
+```
+Or drag the `frontend` folder onto https://app.netlify.com/drop.
+
+3. Allow your site to call the API:
+```
+fly secrets set FRONTEND_ORIGINS="https://YOUR-SITE.netlify.app" --app YOUR-APP
+```
+
+Pushing to GitHub does not redeploy either part by itself. Run the deploy commands again after changes.
+
+Local data is not uploaded: people must be trained again on a deployed server.
+
+## Upgrading an older database
+Databases from the earlier one-record-per-day version are converted automatically the first time they are
+opened: each old day becomes a "General attendance" session. Back up `attendance.db` first.
 
 ## Privacy
 Face samples (`attendance.db`) and face crops (`faces/`) identify real people and are deliberately **not**
-committed to git. Keep them private and get consent from everyone you enroll.
+committed to git. Get consent from everyone you enroll, keep the admin key secret (it gives full access to the
+data), and delete people who ask to be removed.
 
 ## Notes
 - No liveness check: a printed photo of a person can fool it.
