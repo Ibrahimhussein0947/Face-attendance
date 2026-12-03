@@ -40,6 +40,15 @@ python -m http.server 8080 --directory frontend
 On first visit the site asks you to set up an admin account: enter the admin key once, then choose your own
 username and password.
 
+## Install as an app (PWA)
+Open the deployed site and press **Install app**.
+- Android, Windows, macOS (Chrome or Edge): confirm the browser's install window.
+- iPhone or iPad: open the site in Safari, tap **Share**, then **Add to Home Screen**.
+
+The app screen opens without a connection, but signing in, attendance and reports need the internet. Only the
+site's own files are cached on the device, never attendance or face data. After changing the list of site files,
+bump `CACHE` in `frontend/sw.js`.
+
 ## Extra fields for people
 Admins can add any field when training or editing a person (department, year, section, phone, ...). Ticking
 **for everyone** offers the field for every person. Values appear on the People cards and as columns in the

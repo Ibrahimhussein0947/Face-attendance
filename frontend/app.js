@@ -692,7 +692,7 @@ async function loadPeople() {
 }
 
 // ------------------------------------------------------------------ start
-if (TOKEN) enter().catch(() => clearSession());
+if (TOKEN) enter().catch((e) => { showLogin(); formError("#login-error", e); });   // offline: keep the sign-in
 else {
   showLogin();
   fetch(API + "/api/auth/status").then(r => r.json()).then(s => { if (s.needs_setup) showForm_("setup"); }).catch(() => {});

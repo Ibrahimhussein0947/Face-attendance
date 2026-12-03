@@ -173,3 +173,8 @@ textarea { resize: vertical; }
 .details { margin: 6px 0 0; font-size: 0.88rem; overflow-wrap: anywhere; }
 .details div span { color: var(--muted); }
 .person .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* installable app */
+.install { position: fixed; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 9; box-shadow: 0 6px 20px #0005; }
+.install-help { position: fixed; left: 50%; transform: translateX(-50%); bottom: 70px; z-index: 11; width: min(92vw, 420px); box-shadow: 0 10px 30px #0007; }
+body { padding-bottom: 64px; }

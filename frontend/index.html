@@ -5,7 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Face attendance</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" type="image/png" href="/icons/icon-192.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <meta name="theme-color" content="#4f46e5">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Attendance">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -254,8 +259,14 @@
     </section>
   </div>
 
+  <button id="install" class="btn primary install" type="button" hidden>&#8681; Install app</button>
+  <div id="install-help" class="card install-help" role="dialog" aria-label="How to install" hidden>
+    <h3>Install the app</h3><p></p><button class="btn" type="button">Close</button>
+  </div>
+
   <div id="toast" role="status" aria-live="polite"></div>
   <script src="config.js"></script>
   <script src="app.js"></script>
+  <script src="pwa.js"></script>
 </body>
 </html>
