@@ -59,9 +59,15 @@ class FaceEngine:
         _, faces = self.detector.detect(bgr)
         return faces if faces is not None else np.empty((0, 15), np.float32)
 
-    def embed(self, bgr: np.ndarray, face: np.ndarray) -> np.ndarray:
-        aligned = self.recognizer.alignCrop(bgr, face)
+    def align(self, bgr: np.ndarray, face: np.ndarray) -> np.ndarray:
+        """The face rotated and scaled into the 112x112 image the recognizer reads."""
+        return self.recognizer.alignCrop(bgr, face)
+
+    def embed_aligned(self, aligned: np.ndarray) -> np.ndarray:
         return self.recognizer.feature(aligned).astype(np.float32)  # shape (1, 128)
+
+    def embed(self, bgr: np.ndarray, face: np.ndarray) -> np.ndarray:
+        return self.embed_aligned(self.align(bgr, face))
 
     def similarity(self, a: np.ndarray, b: np.ndarray) -> float:
         return float(self.recognizer.match(a, b, cv2.FaceRecognizerSF_FR_COSINE))
@@ -395,7 +401,9 @@ def video_frames(path: str, max_candidates: int = 2500):
 
 
 def _augment(img: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    """Random lighting / blur / rotation / resolution change to simulate other cameras and conditions."""
+    """Random lighting / blur / rotation / resolution change to simulate other cameras and conditions.
+
+    Works on aligned face images, so the result goes straight to the recognizer (no second detection)."""
     out = cv2.flip(img, 1) if rng.random() < 0.5 else img
     for op in rng.choice(["bright", "dark", "gamma_lo", "gamma_hi", "blur", "rot", "lowres", "noise", "contrast"],
                          size=int(rng.integers(1, 3)), replace=False):
@@ -407,15 +415,15 @@ def _augment(img: np.ndarray, rng: np.random.Generator) -> np.ndarray:
             g = rng.uniform(0.55, 0.8) if op == "gamma_lo" else rng.uniform(1.3, 1.8)
             out = cv2.LUT(out, (255 * (np.arange(256) / 255.0) ** g).astype(np.uint8))
         elif op == "blur":
-            k = int(rng.choice([3, 5, 7]))
+            k = int(rng.choice([3, 5]))
             out = cv2.GaussianBlur(out, (k, k), 0)
         elif op == "rot":
             h, w = out.shape[:2]
-            M = cv2.getRotationMatrix2D((w / 2, h / 2), float(rng.uniform(-12, 12)), 1.0)
+            M = cv2.getRotationMatrix2D((w / 2, h / 2), float(rng.uniform(-8, 8)), 1.0)
             out = cv2.warpAffine(out, M, (w, h), borderMode=cv2.BORDER_REFLECT)
         elif op == "lowres":
             h, w = out.shape[:2]
-            sc = float(rng.uniform(0.35, 0.6))
+            sc = float(rng.uniform(0.4, 0.7))
             out = cv2.resize(cv2.resize(out, None, fx=sc, fy=sc), (w, h))
         elif op == "noise":
             noisy = out.astype(np.int16) + rng.normal(0, rng.uniform(4, 12), out.shape)
@@ -434,6 +442,7 @@ def build_samples(engine: FaceEngine, frames, target: int = 500, min_face: int =
     augmented copies of the kept faces. Returns (vectors, crops, stats).
     """
     vecs, crops, units = [], [], []
+    aligned = []                              # aligned face of each real sample, the input for augmentation
     seen = multi = noface = 0
     for item in frames:
         frame, frac = item if isinstance(item, tuple) else (item, None)
@@ -444,10 +453,11 @@ def build_samples(engine: FaceEngine, frames, target: int = 500, min_face: int =
             multi += len(faces) > 1
             noface += len(faces) <= 1
         else:
-            v = engine.embed(frame, f)
+            chip = engine.align(frame, f)
+            v = engine.embed_aligned(chip)
             u = _unit(v)
             if not units or float(np.max(np.stack(units) @ u)) < dedupe:
-                vecs.append(v); units.append(u); crops.append(crop_face(frame, f))
+                vecs.append(v); units.append(u); crops.append(crop_face(frame, f)); aligned.append(chip)
         if progress and frac is not None:
             progress(0.7 * frac, f"Scanning video... {len(vecs)} distinct faces found")
         if len(vecs) >= target:
@@ -457,21 +467,15 @@ def build_samples(engine: FaceEngine, frames, target: int = 500, min_face: int =
     aug = 0
     if augment and real >= 1 and len(vecs) < target:
         rng = np.random.default_rng(0)
-        sources = [cv2.copyMakeBorder(c, 20, 20, 20, 20, cv2.BORDER_REFLECT) for c in crops[:real]]
-        src_units = units[:real]
         attempts, max_attempts = 0, 6 * target
         while len(vecs) < target and attempts < max_attempts:
             j = attempts % real
             attempts += 1
-            img = _augment(sources[j], rng)
-            f = dominant_face(engine.detect(img), 40)
-            if f is None:
-                continue
-            v = engine.embed(img, f)
+            img = _augment(aligned[j], rng)
+            v = engine.embed_aligned(img)
             u = _unit(v)
-            if float(src_units[j] @ u) < 0.6:  # no longer looks like the source: discard
-                continue
-            vecs.append(v); units.append(u); crops.append(crop_face(img, f)); aug += 1
+            if float(units[j] @ u) >= 0.6:    # keep only copies that still look like the source
+                vecs.append(v); units.append(u); crops.append(img); aug += 1
             if progress and attempts % 10 == 0:
                 progress(0.7 + 0.3 * min(1.0, len(vecs) / target), f"Augmenting... {len(vecs)}/{target} samples")
     if progress:
