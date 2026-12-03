@@ -597,9 +597,10 @@ $("#p-edit").addEventListener("submit", async (e) => {
 });
 
 // ------------------------------------------------------------------ camera capture for training
+const MAX_PHOTOS = 300;                                // must match MAX_PHOTOS in api.py
 const trainCam = (() => {
   const video = $("#tc-video"), hint = $("#tc-hint"), recordButton = $("#tc-record");
-  const MAX_SECONDS = 60, MIN_SECONDS = 5, MAX_PHOTOS = 40;
+  const MAX_SECONDS = 60, MIN_SECONDS = 5;
   const PROMPTS = ["Look straight at the camera", "Slowly turn your head left", "Slowly turn your head right",
                    "Look up a little", "Look down a little", "Smile", "Talk or count to five",
                    "Come a bit closer", "Move a bit further away", "Tilt your head side to side"];
@@ -612,6 +613,7 @@ const trainCam = (() => {
     if (recorded) items.unshift(h("div", { class: "capture video" },
       `Video recorded: ${recorded.seconds}s (${(recorded.file.size / 1048576).toFixed(1)} MB)`,
       h("button", { class: "btn danger", type: "button", onclick: () => { recorded = null; render(); } }, "Remove")));
+    if (photos.length) items.unshift(h("div", { class: "capture-count" }, `${photos.length} of ${MAX_PHOTOS} photos`));
     $("#tc-items").replaceChildren(...items);
   }
 
@@ -716,7 +718,8 @@ $("#train-form").addEventListener("submit", (e) => {
   if (chosen && recorded) return toast("Use either the chosen video or the recorded one: remove one of them", true);
   const video = chosen || recorded, photos = [...$("#t-photos").files, ...trainCam.photos()];
   if (!video && !photos.length) return toast("Record or choose a video, or add at least one photo", true);
-  if (photos.length > 40) return toast("At most 40 photos", true);
+  if (photos.length > MAX_PHOTOS) return toast(`At most ${MAX_PHOTOS} photos`, true);
+  if (photos.reduce((sum, p) => sum + p.size, 0) > 390 * 1048576) return toast("Photos are too large together (over 390 MB). Add fewer or smaller ones.", true);
   trainCam.close();
 
   const fd = new FormData();

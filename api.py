@@ -46,7 +46,7 @@ MB = 1024 * 1024
 MAX_REQUEST = 400 * MB      # whole request body
 MAX_VIDEO = 300 * MB
 MAX_PHOTO = 15 * MB
-MAX_PHOTOS = 40
+MAX_PHOTOS = 300
 VIDEO_EXT = {".mp4", ".mov", ".avi", ".mkv", ".webm"}
 
 
