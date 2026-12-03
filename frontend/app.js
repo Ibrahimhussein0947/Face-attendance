@@ -103,7 +103,8 @@ function rangePicker(root, onChange, initial) {
   to.addEventListener("change", () => onChange());
   render();
   root.replaceChildren(chipBox, custom);
-  return { range: () => computeRange(current, [from.value, to.value]), name: () => current };
+  return { range: () => computeRange(current, [from.value, to.value]), name: () => current,
+           set: (id) => { current = id; render(); } };
 }
 
 // ------------------------------------------------------------------ sign in / out
@@ -259,7 +260,7 @@ document.querySelectorAll(".tabs button").forEach(btn => btn.addEventListener("c
   const name = btn.dataset.tab;
   document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-selected", String(b === btn)));
   document.querySelectorAll(".panel").forEach(p => { p.hidden = p.id !== "tab-" + name; });
-  if (name !== "att") stopCamera();
+  if (name !== "att") setSource("upload");              // also switches the camera off
   if (name !== "train") trainCam.close();
   if (tabLoaders[name]) tabLoaders[name]().catch(onError);
 }));
@@ -321,7 +322,7 @@ const STATUS_OPTIONS = [["", "Not marked"], ["present", "Present"], ["late", "La
 
 function closeSession() {
   openId = null;
-  stopCamera();
+  setSource("upload");                                   // also switches the camera off
   $("#att-detail").hidden = true;
   $("#att-list").hidden = false;
   $("#att-result").replaceChildren();
@@ -349,7 +350,34 @@ async function openSession(id) {
         catch (e) { onError(e); }
       } }, "Delete session")));
   renderRoster(s.roster);
+  if (cameraWanted) { cameraWanted = false; openCamera(); }
 }
+
+// "Camera attendance" on the session list: today's session, or a new "General attendance" if there is none.
+let cameraWanted = false;                              // open the camera in the next session that is opened
+function openCamera() {
+  setSource("camera");
+  $("#camera-box").parentElement.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+$("#quick-cam").addEventListener("click", async (e) => {
+  const button = e.currentTarget, today = iso(new Date());
+  button.disabled = true;
+  try {
+    const list = await getJson("/api/sessions" + qs({ start: today, end: today }));
+    if (list.length > 1) {                             // let the user say which one
+      attPicker.set("today");
+      $("#att-kind").value = ""; $("#att-course").value = "";
+      await loadSessions();
+      cameraWanted = true;
+      return toast("There are several sessions today. Tap one and the camera opens.");
+    }
+    const s = list[0] || await sendJson("POST", "/api/sessions", { title: "General attendance", kind: "Other", day: today });
+    cameraWanted = true;
+    await openSession(s.id);
+    if (!list.length) loadFilters().catch(onError);
+  } catch (ex) { cameraWanted = false; onError(ex); }
+  finally { button.disabled = false; }
+});
 
 function renderRoster(roster) {
   const tbody = $("#roster tbody");
@@ -803,14 +831,54 @@ async function loadPeople() {
       h("div", { class: "info" }, h("b", {}, p.name), h("span", { class: "muted" }, p.code || "No ID"),
         h("div", { class: "badges" }, badge(`${p.samples} samples`, "blue"), badge(p.created.slice(0, 10))),
         h("div", { class: "details" }, Object.entries(p.details).map(([k, v]) => h("div", {}, h("span", {}, k + ": "), v))),
+        h("button", { class: "btn", type: "button", onclick: () => viewPerson(p) }, "Details"), " ",
         isAdmin() && h("button", { class: "btn", type: "button", onclick: () => editPerson(p) }, "Edit"), " ",
         isAdmin() && h("button", { class: "btn danger", type: "button", onclick: async () => {
           if (!confirm(`Delete ${p.name}, their face samples and all their attendance records?`)) return;
-          try { await api("/api/people/" + p.id, { method: "DELETE" }); toast(`${p.name} deleted`); await loadPeople(); refreshSummary(); }
+          try { await api("/api/people/" + p.id, { method: "DELETE" }); closePersonView(); toast(`${p.name} deleted`); await loadPeople(); refreshSummary(); }
           catch (e) { onError(e); }
         } }, "Delete")));
   }));
 }
+
+// ------------------------------------------------------------------ person details + trained photos
+let viewing = null;                    // {id, next} of the person whose details are open
+function closePersonView() {
+  viewing = null;
+  $("#p-view").hidden = true;
+  $("#pv-photos").replaceChildren();
+}
+async function loadPhotos() {
+  const view = viewing;
+  const more = $("#pv-more");
+  more.disabled = true;
+  try {
+    const r = await getJson(`/api/people/${view.id}/photos` + qs({ offset: view.next }));
+    if (view !== viewing) return;                      // closed, or another person was opened meanwhile
+    $("#pv-photos").append(...r.photos.map(x => h("img", { src: x.image, alt: `Trained photo ${x.number}`, title: `Photo ${x.number}` })));
+    view.next = r.next;
+    more.hidden = r.next == null;
+    $("#pv-count").textContent = r.total
+      ? `Showing ${$("#pv-photos").children.length} of ${r.total} saved face photos (real shots first, then variations).`
+      : "No photos are saved for this person. Train them again to create them.";
+  } catch (ex) {
+    if (view === viewing) { $("#pv-count").textContent = "Could not load the photos."; more.hidden = false; onError(ex); }
+  } finally { more.disabled = false; }
+}
+function viewPerson(p) {
+  viewing = { id: p.id, next: 0 };
+  $("#pv-name").textContent = p.name;
+  const rows = [["ID", p.code || "No ID"], ["Registered", p.created.slice(0, 10)], ["Face samples", p.samples], ...Object.entries(p.details)];
+  $("#pv-info").replaceChildren(...rows.map(([k, v]) => h("div", {}, h("span", {}, k + ": "), v)));
+  $("#pv-photos").replaceChildren();
+  $("#pv-count").textContent = "Loading photos...";
+  $("#pv-more").hidden = true;
+  $("#p-view").hidden = false;
+  $("#p-view").scrollIntoView({ behavior: "smooth", block: "start" });
+  loadPhotos();
+}
+$("#pv-close").addEventListener("click", closePersonView);
+$("#pv-more").addEventListener("click", loadPhotos);
 
 // ------------------------------------------------------------------ start
 if (TOKEN) enter().catch((e) => { showLogin(); formError("#login-error", e); });   // offline: keep the sign-in

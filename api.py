@@ -382,6 +382,29 @@ def person_photo(pid: int, store: Store = Depends(get_store)):
     return FileResponse(first, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=300"})
 
 
+@app.get("/api/people/{pid}/photos", dependencies=[Depends(current_user)])
+def person_photos(pid: int, offset: int = 0, limit: int = 60, store: Store = Depends(get_store)):
+    """One page of the saved training faces, as small thumbnails."""
+    row = next((p for p in store.people() if p[0] == pid), None)
+    if not row:
+        raise HTTPException(404, "Person not found")
+    files = sorted(_folder(row).glob("*.jpg"), key=lambda f: (len(f.stem), f.stem))   # 999 before 1000
+    offset, limit = max(0, offset), min(max(1, limit), 60)
+    photos = []
+    for f in files[offset:offset + limit]:
+        img = cv2.imread(str(f))
+        if img is None:
+            continue
+        k = 160 / max(img.shape[:2])
+        if k < 1:
+            img = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+        ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        if ok:
+            photos.append(dict(number=int(f.stem) if f.stem.isdigit() else 0,
+                               image="data:image/jpeg;base64," + base64.b64encode(jpg.tobytes()).decode()))
+    return dict(total=len(files), next=offset + limit if offset + limit < len(files) else None, photos=photos)
+
+
 @app.delete("/api/people/{pid}", dependencies=[Depends(require_admin)])
 def delete_person(pid: int, store: Store = Depends(get_store)):
     row = next((p for p in store.people() if p[0] == pid), None)

@@ -91,7 +91,10 @@
           <div class="between">
             <div><h2>Attendance sessions</h2>
               <p class="muted">A session is one lecture, lab, exam, meeting or event on a date. Pick any date, including past days.</p></div>
-            <button id="new-session" class="btn primary" type="button">+ New session</button>
+            <div class="row">
+              <button id="quick-cam" class="btn primary" type="button">&#128247; Camera attendance</button>
+              <button id="new-session" class="btn" type="button">+ New session</button>
+            </div>
           </div>
           <div id="att-range"></div>
           <div class="row">
@@ -252,6 +255,14 @@
         <div class="row"><button class="btn primary" type="submit">Save changes</button><button id="pe-cancel" class="btn" type="button">Cancel</button></div>
       </form>
       <datalist id="dl-labels"></datalist>
+      <div id="p-view" class="card" hidden>
+        <div class="between"><h2 id="pv-name"></h2><button id="pv-close" class="btn" type="button">Close</button></div>
+        <div id="pv-info" class="details"></div>
+        <h3>Trained photos</h3>
+        <p id="pv-count" class="muted"></p>
+        <div id="pv-photos" class="gallery"></div>
+        <button id="pv-more" class="btn" type="button" hidden>Show more</button>
+      </div>
       <p id="p-empty" class="muted" hidden>Nobody is registered yet. Use the Train a person tab.</p>
       <div id="p-grid" class="people"></div>
     </section>

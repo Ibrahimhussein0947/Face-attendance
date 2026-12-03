@@ -173,6 +173,8 @@ textarea { resize: vertical; }
 .details { margin: 6px 0 0; font-size: 0.88rem; overflow-wrap: anywhere; }
 .details div span { color: var(--muted); }
 .person .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.gallery img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; border: 1px solid var(--border); }
 
 /* installable app */
 .install { position: fixed; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 9; box-shadow: 0 6px 20px #0005; }
